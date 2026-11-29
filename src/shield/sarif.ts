@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { redactSecrets } from './redactor.ts';
 import type {
   AuditReport,
@@ -5,6 +6,15 @@ import type {
   SecurityFinding,
   SeverityLevel,
 } from './types.ts';
+
+const SHIELD_TOOL_VERSION: string = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.7.0';
+  } catch {
+    return '0.7.0';
+  }
+})();
+const SHIELD_INFORMATION_URI = 'https://github.com/Atlas-Associates-Inc/atlas-longinus';
 
 export interface SarifLog {
   $schema: string;
@@ -195,8 +205,8 @@ export function buildSarifReport(report: AuditReport): SarifLog {
         tool: {
           driver: {
             name: 'Longinus Defensive Posture Shield',
-            version: '1.1.0',
-            informationUri: 'http://127.0.0.1:4310',
+            version: SHIELD_TOOL_VERSION,
+            informationUri: SHIELD_INFORMATION_URI,
             rules,
           },
         },

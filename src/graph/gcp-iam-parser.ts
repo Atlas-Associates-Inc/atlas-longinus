@@ -2,18 +2,47 @@ import { dirname } from 'node:path';
 import type { GraphResult } from '../types.ts';
 import { addFinding, buildBraceMap, createLineIndex, emptyGraph, stripHclCommentsAndHeredocs } from './firebase-rules-parser.ts';
 
-export const powerfulRoles = new Set(['roles/owner', 'roles/editor', 'roles/secretmanager.secretAccessor',
-  'roles/bigquery.dataEditor', 'roles/storage.admin', 'roles/cloudsql.admin', 'roles/container.admin']);
-export const escalationRoles = new Set(['roles/iam.serviceAccountUser', 'roles/iam.serviceAccountTokenCreator',
+export const powerfulRoles = new Set([
+  'roles/owner', 'roles/editor', 'roles/secretmanager.secretAccessor',
+  'roles/bigquery.dataEditor', 'roles/bigquery.admin', 'roles/bigquery.dataOwner',
+  'roles/storage.admin', 'roles/cloudsql.admin', 'roles/container.admin',
+  'roles/aiplatform.admin', 'roles/aiplatform.user',
+  'roles/datastore.owner', 'roles/firebase.admin', 'roles/firebaserules.admin',
+  'roles/cloudkms.admin', 'roles/cloudkms.cryptoKeyEncrypterDecrypter',
+  'roles/logging.admin', 'roles/orgpolicy.policyAdmin', 'roles/accesscontextmanager.policyAdmin',
+  'roles/run.admin', 'roles/cloudfunctions.admin', 'roles/spanner.admin', 'roles/spanner.databaseAdmin',
+]);
+export const escalationRoles = new Set([
+  'roles/iam.serviceAccountUser', 'roles/iam.serviceAccountTokenCreator',
   'roles/iam.securityAdmin', 'roles/iam.serviceAccountAdmin', 'iam.serviceAccounts.actAs',
   'iam.serviceAccounts.getAccessToken', 'roles/iam.workloadIdentityUser',
   'roles/iam.workloadIdentityPoolAdmin', 'iam.serviceAccounts.implicitDelegation',
-  'roles/container.admin', 'roles/container.developer']);
-export const dataRoles: Record<string, string> = { 'roles/secretmanager.secretAccessor': 'Secret Manager secrets',
-  'roles/bigquery.dataEditor': 'BigQuery datasets', 'roles/storage.admin': 'Cloud Storage objects',
-  'roles/storage.objectViewer': 'Cloud Storage objects', 'roles/datastore.user': 'Firestore data',
-  'roles/cloudsql.admin': 'Cloud SQL databases', 'roles/cloudsql.client': 'Cloud SQL databases',
-  'roles/owner': 'Project administration', 'roles/editor': 'Project resources' };
+  'roles/container.admin', 'roles/container.developer',
+  'roles/resourcemanager.projectIamAdmin', 'roles/resourcemanager.folderIamAdmin', 'roles/resourcemanager.organizationAdmin',
+  'roles/iam.roleAdmin', 'roles/iam.organizationRoleAdmin', 'roles/cloudbuild.builds.editor',
+  'roles/run.admin', 'roles/cloudfunctions.admin', 'roles/cloudfunctions.developer', 'roles/orgpolicy.policyAdmin',
+]);
+export const dataRoles: Record<string, string> = {
+  'roles/secretmanager.secretAccessor': 'Secret Manager secrets',
+  'roles/bigquery.dataEditor': 'BigQuery datasets',
+  'roles/bigquery.admin': 'BigQuery datasets',
+  'roles/bigquery.dataOwner': 'BigQuery datasets',
+  'roles/bigquery.dataViewer': 'BigQuery datasets',
+  'roles/storage.admin': 'Cloud Storage objects',
+  'roles/storage.objectViewer': 'Cloud Storage objects',
+  'roles/datastore.user': 'Firestore data',
+  'roles/datastore.owner': 'Firestore data',
+  'roles/cloudsql.admin': 'Cloud SQL databases',
+  'roles/cloudsql.client': 'Cloud SQL databases',
+  'roles/spanner.databaseAdmin': 'Cloud Spanner databases',
+  'roles/spanner.databaseReader': 'Cloud Spanner databases',
+  'roles/spanner.databaseUser': 'Cloud Spanner databases',
+  'roles/aiplatform.admin': 'Vertex AI models & endpoints',
+  'roles/aiplatform.user': 'Vertex AI models & datasets',
+  'roles/cloudkms.cryptoKeyEncrypterDecrypter': 'Cloud KMS cryptographic keys',
+  'roles/owner': 'Project administration',
+  'roles/editor': 'Project resources',
+};
 
 function identity(member: string): string {
   return `identity:${member.replace(/^serviceAccount:/, '')}`;
@@ -160,6 +189,37 @@ function value(attributes: Attributes, key: string, nested = false, locals?: Rea
   if (raw === undefined) return undefined;
   const unquoted = quoted(raw) ?? raw;
   return resolveLocalText(unquoted, locals);
+}
+
+/** Extract disjoint brace blocks matching `blockName { ... }` outside quoted strings. */
+function extractNamedBlocks(text: string, blockName: string): Array<{ start: number; body: string }> {
+  const blocks: Array<{ start: number; body: string }> = [];
+  const bracePairs = buildBraceMap(text, false);
+  const re = new RegExp(`\\b${blockName}\\s*\\{`, 'y');
+  let cursor = 0;
+  while (cursor < text.length) {
+    if (text[cursor] === '"') {
+      cursor++;
+      while (cursor < text.length) {
+        if (text[cursor] === '\\') cursor += 2;
+        else if (text[cursor++] === '"') break;
+      }
+      continue;
+    }
+    re.lastIndex = cursor;
+    const match = re.exec(text);
+    if (match) {
+      const open = re.lastIndex - 1;
+      const close = bracePairs.get(open) ?? -1;
+      if (close > open) {
+        blocks.push({ start: cursor, body: text.slice(open + 1, close) });
+        cursor = close + 1;
+        continue;
+      }
+    }
+    cursor++;
+  }
+  return blocks;
 }
 
 function referenceId(expression: string, module: string): string | undefined {
@@ -330,11 +390,37 @@ export function parseTerraform(source: string, file: string, moduleLocals?: Read
           'Unbounded or zero max_instance_count on Cloud Run or Cloud Functions exposes the project to Denial-of-Wallet cost spikes and downstream connection exhaustion; set an explicit upper bound.',
           maxInstancesAttr ? `max_instance_count = ${maxInstancesAttr.raw}` : 'scaling block omits max_instance_count');
       }
+      for (const envBlock of extractNamedBlocks(body, 'env')) {
+        const envAttrs = indexAttributes(envBlock.body);
+        const envName = value(envAttrs, 'name', false, locals);
+        const envVal = value(envAttrs, 'value', false, locals);
+        const hasSecretRef = /\bsecret_key_ref\s*\{/.test(envBlock.body) || /\bvalue_source\s*\{/.test(envBlock.body);
+        if (
+          !hasSecretRef &&
+          envName &&
+          /(?:SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_TOKEN|AUTH_TOKEN|CLIENT_SECRET|DB_PASS|JWT_SECRET|SIGNING_KEY)/i.test(envName) &&
+          envVal !== undefined &&
+          envVal.trim() !== '' &&
+          !/^(?:var|local)\./.test(attr(envAttrs, 'value', false)?.raw ?? '')
+        ) {
+          addFinding(
+            graph,
+            file,
+            lineIndex(resource.offset + envBlock.start),
+            'run/plaintext-secret-env',
+            'high',
+            'Serverless workload embeds a plaintext secret in an environment variable',
+            `Environment variable "${envName}" provides a literal secret value instead of referencing Secret Manager via value_source { secret_key_ref { ... } }.`,
+            `env name = "${envName}"`,
+          );
+        }
+      }
     }
     if (type === 'google_notebooks_instance' || type === 'google_workbench_instance') {
       graph.nodes.push({ id, kind: 'resource', label: `${type}.${resource.name}`, location: { file, line } });
-      const account = value(attributes, 'service_account', true);
-      const principal = account ? serviceIdentity(account, module, accounts) : undefined;
+      const account = value(attributes, 'service_account', true, locals)
+        ?? (/\bservice_accounts\s*\{/.test(body) ? value(attributes, 'email', true, locals) : undefined);
+      const principal = account ? serviceIdentity(account, module, accounts, locals) : undefined;
       if (principal) {
         graph.nodes.push({ id: principal, kind: 'identity', label: principal.replace(/^identity:/, '') });
         graph.edges.push({ id: `${id}:runtime`, from: id, to: principal, kind: 'potential-runtime-identity-access', findingIds: [],
@@ -389,6 +475,14 @@ export function parseTerraform(source: string, file: string, moduleLocals?: Read
           'GKE node pools using the default Compute Engine service account or cloud-platform OAuth scope without Workload Identity expose node credentials to workloads; bind pods via Workload Identity and a dedicated least-privilege node service account.',
           evidence);
       }
+      if (type === 'google_container_cluster' && /\bbinary_authorization\s*\{[\s\S]*?\bevaluation_mode\s*=\s*"DISABLED"/.test(body)) {
+        const binAuthMatch = /\bevaluation_mode\s*=\s*"DISABLED"/.exec(body);
+        const binLine = binAuthMatch ? lineIndex(resource.offset + binAuthMatch.index) : line;
+        addFinding(graph, file, binLine, 'supplychain/binary-authorization-disabled', 'high',
+          'GKE cluster explicitly disables Binary Authorization container attestation',
+          'Binary Authorization evaluation_mode = "DISABLED" permits arbitrary unsigned or unattested container images to execute on GKE; set PROJECT_SINGLETON_POLICY_ENFORCE with attested images.',
+          'evaluation_mode = "DISABLED"');
+      }
     }
     if (type === 'google_sql_database_instance') {
       const dataId = `data:${id}:Cloud SQL database`;
@@ -408,9 +502,15 @@ export function parseTerraform(source: string, file: string, moduleLocals?: Read
           kind: 'public-sql-network', findingIds: [finding.id], evidence: finding.evidence, confidence: 'confirmed' });
       }
       const ipv4Attr = attr(attributes, 'ipv4_enabled', true);
-      if (ipv4Attr && ipv4Attr.raw === 'true') {
-        const requireSsl = attr(attributes, 'require_ssl', true)?.raw === 'true';
-        const sslMode = value(attributes, 'ssl_mode', true);
+      const requireSsl = attr(attributes, 'require_ssl', true)?.raw === 'true';
+      const sslModeAttr = attr(attributes, 'ssl_mode', true);
+      const sslMode = sslModeAttr ? quoted(sslModeAttr.raw) ?? sslModeAttr.raw : undefined;
+      if (sslMode === 'ALLOW_UNENCRYPTED_AND_ENCRYPTED') {
+        addFinding(graph, file, lineIndex(resource.offset + sslModeAttr!.offset), 'sql/unencrypted-public-ip', 'high',
+          'Cloud SQL instance permits unencrypted connections (SSL_NOT_ENFORCED)',
+          'ssl_mode = "ALLOW_UNENCRYPTED_AND_ENCRYPTED" permits plaintext database sessions; enforce TRUSTED_CLIENT_CERTIFICATE_REQUIRED or ENCRYPTED_ONLY with cloudsql.iam_authentication = "on".',
+          `ssl_mode = "${sslMode}"`);
+      } else if (ipv4Attr && ipv4Attr.raw === 'true') {
         if (!requireSsl && sslMode !== 'ENCRYPTED_ONLY' && sslMode !== 'TRUSTED_CLIENT_CERTIFICATE_REQUIRED') {
           addFinding(graph, file, lineIndex(resource.offset + ipv4Attr.offset), 'sql/unencrypted-public-ip', 'high',
             'Cloud SQL instance enables public IPv4 without enforced TLS',
@@ -466,6 +566,282 @@ export function parseTerraform(source: string, file: string, moduleLocals?: Read
           'Data resource is placed in a multi-region or foreign jurisdiction outside domestic boundaries',
           `Location "${bucketLocVal}" places object storage outside domestic sovereign regions (e.g., asia-northeast1 / asia-northeast2 for Japan Government Cloud & municipal standards); pin data residency to approved domestic regions.`,
           `location = "${bucketLocVal}"`);
+      }
+      const ublaAttr = attr(attributes, 'uniform_bucket_level_access', true);
+      const papAttr = attr(attributes, 'public_access_prevention', true);
+      const papVal = papAttr ? quoted(papAttr.raw) ?? papAttr.raw : undefined;
+      if (ublaAttr?.raw === 'false' || papVal === 'inherited') {
+        const hitAttr = ublaAttr?.raw === 'false' ? ublaAttr : papAttr!;
+        addFinding(graph, file, lineIndex(resource.offset + hitAttr.offset), 'storage/public-access-guardrail-disabled', 'high',
+          'Cloud Storage bucket weakens Uniform Bucket-Level Access or Public Access Prevention',
+          'Setting uniform_bucket_level_access = false re-enables legacy object ACLs, and public_access_prevention = "inherited" weakens bucket-level exposure protection; enforce uniform_bucket_level_access = true and public_access_prevention = "enforced".',
+          ublaAttr?.raw === 'false' ? 'uniform_bucket_level_access = false' : 'public_access_prevention = "inherited"');
+      }
+    }
+    if (type === 'google_service_account_key') {
+      const saExpr = value(attributes, 'service_account_id', true, locals);
+      const targetPrincipal = saExpr ? serviceIdentity(saExpr, module, accounts, locals) : undefined;
+      const finding = addFinding(graph, file, line, 'iam/static-service-account-key', 'high',
+        'Exported static service account key persisted in Terraform state',
+        'google_service_account_key creates long-lived private key material persisted in Terraform state; migrate to keyless Workload Identity Federation or attached short-lived identities and enforce iam.disableServiceAccountKeyCreation.',
+        saExpr ? `service_account_id = ${saExpr}` : 'google_service_account_key');
+      const entry = `entry:iam:sa-key:${id}`;
+      const targetNodeId = targetPrincipal ?? id;
+      graph.nodes.push(
+        { id: entry, kind: 'entry', label: 'Exported static service account key', location: { file, line } },
+        targetPrincipal
+          ? { id: targetNodeId, kind: 'identity', label: targetPrincipal.replace(/^identity:/, ''), location: { file, line } }
+          : { id: targetNodeId, kind: 'resource', label: `${type}.${resource.name}`, location: { file, line } },
+      );
+      graph.edges.push({
+        id: `${file}:${line}:${entry}:${targetNodeId}`,
+        from: entry,
+        to: targetNodeId,
+        kind: 'exported-service-account-key',
+        findingIds: [finding.id],
+        evidence: finding.evidence,
+        confidence: 'potential',
+      });
+    }
+    if (type === 'google_project_organization_policy' || type === 'google_folder_organization_policy' ||
+        type === 'google_organization_policy' || type === 'google_org_policy_policy') {
+      const constraintVal = value(attributes, 'constraint', true, locals) ?? value(attributes, 'name', true, locals) ?? '';
+      const enforceMatch = /\benforced?\s*=\s*(?:false|"FALSE")\b/.exec(body);
+      if (/(?:iam\.disableServiceAccountKeyCreation|iam\.disableServiceAccountKeyUpload|storage\.uniformBucketLevelAccess|storage\.publicAccessPrevention|sql\.restrictPublicIp|compute\.skipDefaultNetworkCreation)/.test(constraintVal) && enforceMatch) {
+        const hitLine = lineIndex(resource.offset + enforceMatch.index);
+        addFinding(graph, file, hitLine, 'orgpolicy/guardrail-disabled', 'high',
+          'Critical Google Cloud Organization Policy security guardrail is disabled',
+          `Organization Policy constraint "${constraintVal}" is explicitly disabled in Terraform; enable enforcement across the resource hierarchy to prevent key creation, public buckets, public SQL IPs, or default VPC drift.`,
+          enforceMatch[0]);
+      }
+    }
+    if (type === 'google_vertex_ai_endpoint' || type === 'google_vertex_ai_index_endpoint' ||
+        type === 'google_vertex_ai_dataset' || type === 'google_vertex_ai_index' || type === 'google_vertex_ai_featurestore') {
+      const displayName = value(attributes, 'display_name', true, locals) ?? resource.name;
+      if (type === 'google_vertex_ai_endpoint' || type === 'google_vertex_ai_index_endpoint') {
+        const pubAttr = attr(attributes, 'public_endpoint_enabled', true);
+        if (pubAttr?.raw === 'true') {
+          const pubLine = lineIndex(resource.offset + pubAttr.offset);
+          const finding = addFinding(graph, file, pubLine, 'vertex/public-ai-endpoint', 'high',
+            'Vertex AI Endpoint or Vector Search Index Endpoint exposes a public internet endpoint',
+            'public_endpoint_enabled = true exposes Vertex AI inference/vector search endpoints outside the private VPC perimeter; disable public endpoints and connect exclusively over Private Service Connect inside VPC Service Controls.',
+            'public_endpoint_enabled = true');
+          const dataId = `data:${id}:Vertex AI endpoint ${displayName}`;
+          const entry = 'entry:vertex:public';
+          graph.nodes.push(
+            { id: entry, kind: 'entry', label: 'Public internet (0.0.0.0/0)', location: { file, line: pubLine } },
+            { id: dataId, kind: 'data', label: `Vertex AI endpoint ${displayName} in ${type}.${resource.name}`, location: { file, line } },
+          );
+          graph.edges.push({
+            id: `${file}:${pubLine}:${entry}:${dataId}`,
+            from: entry,
+            to: dataId,
+            kind: 'public-vertex-endpoint',
+            findingIds: [finding.id],
+            evidence: finding.evidence,
+            confidence: 'confirmed',
+          });
+        }
+      }
+      if (type !== 'google_vertex_ai_index_endpoint' && !value(attributes, 'kms_key_name', true, locals)) {
+        addFinding(graph, file, line, 'data/missing-cmek-encryption', 'medium',
+          'Vertex AI data/model resource omits customer-managed encryption key (CMEK) configuration',
+          'AI training datasets, feature stores, vector indexes, and model endpoints should enforce Cloud KMS CMEK encryption (encryption_spec { kms_key_name = ... }) for data sovereignty and instant crypto-shredding.',
+          'Missing encryption_spec.kms_key_name');
+      }
+    }
+    if (type === 'google_model_armor_template') {
+      const disabledMatch = /\bfilter_enforcement\s*=\s*"DISABLED"/i.exec(body);
+      const missingPiJailbreak = /\bfilter_config\s*\{/.test(body) && !/\bpi_and_jailbreak_filter_settings\s*\{/.test(body);
+      if (disabledMatch || missingPiJailbreak) {
+        const hitLine = disabledMatch ? lineIndex(resource.offset + disabledMatch.index) : line;
+        addFinding(graph, file, hitLine, 'vertex/model-armor-disabled', 'high',
+          'Google Cloud Model Armor template disables safety filtering or omits prompt-injection screening',
+          'Model Armor screening filters prevent prompt injection, jailbreaks, malicious URIs, and sensitive data exfiltration across Gemini/Vertex AI workloads; set filter_enforcement = "ENABLED" with pi_and_jailbreak_filter_settings.',
+          disabledMatch ? disabledMatch[0] : 'Missing pi_and_jailbreak_filter_settings');
+      }
+    }
+    if (type === 'google_access_context_manager_service_perimeter') {
+      const wildcardIngress = /\bidentity_type\s*=\s*"ANY_IDENTITY"/.test(body) && /\baccess_level\s*=\s*"\*"/.test(body);
+      const emptyRestricted = /\brestricted_services\s*=\s*\[\s*\]/.exec(body);
+      if (wildcardIngress || emptyRestricted) {
+        const hitLine = emptyRestricted ? lineIndex(resource.offset + emptyRestricted.index) : line;
+        addFinding(graph, file, hitLine, 'vpcsc/permissive-perimeter', 'high',
+          'VPC Service Controls perimeter has empty restricted_services or wildcard ingress bypass',
+          'A VPC-SC service perimeter with restricted_services = [] or identity_type = "ANY_IDENTITY" with access_level = "*" fails to block cross-project data exfiltration; explicitly restrict Vertex AI, Storage, BigQuery, and Secret Manager APIs.',
+          emptyRestricted ? 'restricted_services = []' : 'identity_type = "ANY_IDENTITY" with access_level = "*"');
+      }
+    }
+    if (type === 'google_binary_authorization_policy') {
+      const alwaysAllow = /\bevaluation_mode\s*=\s*"ALWAYS_ALLOW"/.exec(body);
+      if (alwaysAllow) {
+        addFinding(graph, file, lineIndex(resource.offset + alwaysAllow.index), 'supplychain/binary-authorization-disabled', 'high',
+          'Binary Authorization policy uses ALWAYS_ALLOW without cryptographic image attestation',
+          'Setting evaluation_mode = "ALWAYS_ALLOW" bypasses container image signature verification on GKE and Cloud Run; require cryptographic CI/CD attestations (REQUIRE_ATTESTATION).',
+          'evaluation_mode = "ALWAYS_ALLOW"');
+      }
+    }
+    if (type === 'google_compute_firewall') {
+      const disabled = attr(attributes, 'disabled', false)?.raw === 'true';
+      const direction = (value(attributes, 'direction', false, locals) ?? 'INGRESS').toUpperCase();
+      const sourceRangesRaw = attr(attributes, 'source_ranges', false)?.raw ?? '';
+      const resolvedRanges = resolveLocalText(sourceRangesRaw, locals);
+      const hasAnyPublicRange = /"0\.0\.0\.0\/0"|"::\/0"/.test(resolvedRanges);
+      if (!disabled && direction === 'INGRESS' && hasAnyPublicRange) {
+        const allowBlocks = extractNamedBlocks(body, 'allow');
+        const criticalPortsRe = /^(?:22|3389|3306|5432|1433|6379|27017|9200|0-65535|1-65535)$/;
+        let exposedSpec: string | undefined;
+        for (const allowBlock of allowBlocks) {
+          const allowAttrs = indexAttributes(allowBlock.body);
+          const protocol = (value(allowAttrs, 'protocol', false, locals) ?? '').toLowerCase();
+          if (protocol === 'all' || protocol === '-1') {
+            exposedSpec = `protocol = "${protocol}"`;
+            break;
+          }
+          const portsRaw = attr(allowAttrs, 'ports', false)?.raw ?? '';
+          const portTokens = [...portsRaw.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+          const matchedPort = portTokens.find((p) => {
+            if (criticalPortsRe.test(p)) return true;
+            const range = p.match(/^(\d+)-(\d+)$/);
+            if (!range) return false;
+            const lo = Number(range[1]);
+            const hi = Number(range[2]);
+            return [22, 3389, 3306, 5432, 1433, 6379, 27017, 9200].some((cp) => cp >= lo && cp <= hi);
+          });
+          if (matchedPort) {
+            exposedSpec = `protocol = "${protocol}", ports = ["${matchedPort}"]`;
+            break;
+          }
+        }
+        if (exposedSpec) {
+          const srAttr = attr(attributes, 'source_ranges', false);
+          const srLine = srAttr ? lineIndex(resource.offset + srAttr.offset) : line;
+          const netName = value(attributes, 'network', false, locals) ?? resource.name;
+          const finding = addFinding(
+            graph,
+            file,
+            srLine,
+            'compute/open-firewall-ingress',
+            'blocker',
+            'VPC firewall rule exposes management/database ports or all protocols to 0.0.0.0/0 or ::/0',
+            `Firewall rule "${resource.name}" exposes ${exposedSpec} from ${resolvedRanges.includes('0.0.0.0/0') ? '0.0.0.0/0' : '::/0'}; restrict source_ranges to Identity-Aware Proxy (35.235.240.0/20) or private CIDR blocks.`,
+            `${exposedSpec} from 0.0.0.0/0`,
+          );
+          const entry = 'entry:compute:0.0.0.0/0';
+          const targetNet = `data:${id}:VPC network ${netName}`;
+          graph.nodes.push(
+            { id: entry, kind: 'entry', label: 'Public internet (0.0.0.0/0)', location: { file, line: srLine } },
+            { id: targetNet, kind: 'data', label: `VPC network perimeter (${netName}) in ${type}.${resource.name}`, location: { file, line } },
+          );
+          graph.edges.push({
+            id: `${file}:${srLine}:${entry}:${targetNet}`,
+            from: entry,
+            to: targetNet,
+            kind: 'open-firewall-ingress',
+            findingIds: [finding.id],
+            evidence: finding.evidence,
+            confidence: 'confirmed',
+          });
+        }
+      }
+    }
+    if (type === 'google_compute_instance') {
+      graph.nodes.push({ id, kind: 'resource', label: `${type}.${resource.name}`, location: { file, line } });
+      const saBlocks = extractNamedBlocks(body, 'service_account');
+      const saEmail = saBlocks.length > 0
+        ? value(indexAttributes(saBlocks[0].body), 'email', false, locals)
+        : undefined;
+      const saScopes = saBlocks.length > 0
+        ? (attr(indexAttributes(saBlocks[0].body), 'scopes', false)?.raw ?? '')
+        : '';
+      const principal = saEmail ? serviceIdentity(saEmail, module, accounts, locals) : undefined;
+      if (principal) {
+        graph.nodes.push({ id: principal, kind: 'identity', label: principal.replace(/^identity:/, '') });
+        graph.edges.push({
+          id: `${id}:runtime`,
+          from: id,
+          to: principal,
+          kind: 'potential-runtime-identity-access',
+          findingIds: [],
+          evidence: 'Compute Engine VM attaches this service account; instance or SSH compromise can access its OAuth credentials.',
+          confidence: 'potential',
+        });
+      }
+      const usesDefaultComputeSa = !saEmail || /-compute@developer\.gserviceaccount\.com$/i.test(saEmail);
+      const hasCloudPlatformScope = /cloud-platform/.test(saScopes);
+      const serialPortEnabled = /\b["']?serial-port-enable["']?\s*=\s*(?:"?(?:true|1)"?|true)\b/i.test(body);
+      const shieldedWeakened = /\b(?:enable_secure_boot|enable_vtpm|enable_integrity_monitoring)\s*=\s*false\b/.test(body);
+      if ((usesDefaultComputeSa && hasCloudPlatformScope) || serialPortEnabled || shieldedWeakened) {
+        const reason = serialPortEnabled
+          ? 'serial-port-enable = true'
+          : shieldedWeakened
+            ? 'shielded_instance_config control explicitly disabled'
+            : 'default Compute service account with cloud-platform OAuth scope';
+        addFinding(
+          graph,
+          file,
+          line,
+          'compute/exposed-vm-instance',
+          'high',
+          'Compute Engine VM weakens Shielded VM/serial controls or grants broad cloud-platform scope',
+          `VM "${resource.name}" uses ${reason}; attach a dedicated least-privilege service account with scoped permissions, disable serial-port-enable, and keep Shielded VM controls enabled.`,
+          reason,
+        );
+      }
+    }
+    if (type === 'google_kms_crypto_key') {
+      graph.nodes.push({ id, kind: 'resource', label: `${type}.${resource.name}`, location: { file, line } });
+      const purpose = (value(attributes, 'purpose', false, locals) ?? 'ENCRYPT_DECRYPT').toUpperCase();
+      if (purpose === 'ENCRYPT_DECRYPT') {
+        const rotAttr = attr(attributes, 'rotation_period', false);
+        const rotLine = rotAttr ? lineIndex(resource.offset + rotAttr.offset) : line;
+        const rotVal = rotAttr ? quoted(rotAttr.raw) ?? rotAttr.raw : undefined;
+        const secondsMatch = rotVal?.match(/^(\d+)s$/);
+        const rotSeconds = secondsMatch ? Number(secondsMatch[1]) : undefined;
+        if (!rotAttr || rotSeconds === undefined || rotSeconds > 7_776_000) {
+          addFinding(
+            graph,
+            file,
+            rotLine,
+            'kms/missing-key-rotation',
+            'medium',
+            'Cloud KMS symmetric key lacks automatic <=90-day rotation (KMS_KEY_NOT_ROTATED)',
+            'Symmetric ENCRYPT_DECRYPT Cloud KMS keys should set rotation_period = "7776000s" (90 days or less) per CIS Google Cloud Foundations & ISMAP cryptographic lifecycle requirements.',
+            rotVal ? `rotation_period = "${rotVal}"` : 'Missing rotation_period',
+          );
+        }
+      }
+    }
+    if (type === 'google_logging_project_bucket_config' || type === 'google_logging_organization_bucket_config' || type === 'google_logging_folder_bucket_config') {
+      const lockedAttr = attr(attributes, 'locked', false);
+      if (lockedAttr?.raw === 'false') {
+        addFinding(
+          graph,
+          file,
+          lineIndex(resource.offset + lockedAttr.offset),
+          'logging/unlocked-audit-bucket',
+          'medium',
+          'Cloud Logging audit log bucket explicitly sets locked = false',
+          'Audit log buckets without locked = true allow retention periods or log buckets to be shortened or deleted during post-compromise cover-up; lock audit log buckets for WORM immutability.',
+          'locked = false',
+        );
+      }
+    }
+    if (type === 'google_compute_backend_service') {
+      const scheme = (value(attributes, 'load_balancing_scheme', false, locals) ?? 'EXTERNAL').toUpperCase();
+      const hasSecurityPolicy = attr(attributes, 'security_policy', false) !== undefined;
+      const hasIap = /\biap\s*\{/.test(body);
+      if ((scheme === 'EXTERNAL' || scheme === 'EXTERNAL_MANAGED') && !hasSecurityPolicy && !hasIap) {
+        addFinding(
+          graph,
+          file,
+          line,
+          'network/missing-cloud-armor-waf',
+          'medium',
+          'External Load Balancer Backend Service lacks Cloud Armor WAF security_policy or IAP',
+          'Externally facing google_compute_backend_service workloads should attach a Cloud Armor WAF security_policy (and/or IAP for internal admin apps) to block L7 DDoS, OWASP Top 10 exploits, and credential brute force.',
+          `load_balancing_scheme = "${scheme}" without security_policy`,
+        );
       }
     }
     if (type === 'google_iam_workload_identity_pool_provider') {

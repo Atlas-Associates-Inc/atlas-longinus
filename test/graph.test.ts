@@ -1328,3 +1328,266 @@ test('Multi-cloud AWS (S3, RDS, GitHub OIDC) and Azure (Blob, PostgreSQL) Terraf
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('2026 Official GCP rules (SA keys, OrgPolicy, Storage PAP/UBLA, Vertex Endpoint/CMEK, Model Armor, VPC-SC, BinaryAuth) and Audit Logs are detected', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'atlas-gcp-2026-'));
+  try {
+    writeFileSync(
+      join(directory, 'gcp_2026.tf'),
+      [
+        'resource "google_service_account" "ai_worker" {',
+        '  account_id = "ai-worker"',
+        '  project    = "atlas-fixture"',
+        '}',
+        'resource "google_service_account_key" "exported" {',
+        '  service_account_id = google_service_account.ai_worker.name',
+        '}',
+        'resource "google_project_iam_member" "ai_secrets" {',
+        '  project = "atlas-fixture"',
+        '  role    = "roles/secretmanager.secretAccessor"',
+        '  member  = "serviceAccount:${google_service_account.ai_worker.email}"',
+        '}',
+        'resource "google_project_organization_policy" "allow_sa_keys" {',
+        '  project    = "atlas-fixture"',
+        '  constraint = "iam.disableServiceAccountKeyCreation"',
+        '  boolean_policy {',
+        '    enforced = false',
+        '  }',
+        '}',
+        'resource "google_storage_bucket" "insecure_bucket" {',
+        '  name                        = "insecure-bucket"',
+        '  location                    = "asia-northeast1"',
+        '  uniform_bucket_level_access = false',
+        '  public_access_prevention    = "inherited"',
+        '}',
+        'resource "google_vertex_ai_endpoint" "public_llm" {',
+        '  name                    = "public-llm"',
+        '  display_name            = "Public LLM Endpoint"',
+        '  public_endpoint_enabled = true',
+        '}',
+        'resource "google_model_armor_template" "weak_armor" {',
+        '  location    = "us-central1"',
+        '  template_id = "weak"',
+        '  filter_config {',
+        '    pi_and_jailbreak_filter_settings {',
+        '      filter_enforcement = "DISABLED"',
+        '    }',
+        '  }',
+        '}',
+        'resource "google_access_context_manager_service_perimeter" "weak_perimeter" {',
+        '  parent = "accessPolicies/123"',
+        '  name   = "accessPolicies/123/servicePerimeters/main"',
+        '  status {',
+        '    restricted_services = []',
+        '  }',
+        '}',
+        'resource "google_binary_authorization_policy" "open_deploy" {',
+        '  default_admission_rule {',
+        '    evaluation_mode = "ALWAYS_ALLOW"',
+        '  }',
+        '}',
+      ].join('\n') + '\n',
+    );
+    writeFileSync(
+      join(directory, 'cloud-audit.ndjson'),
+      JSON.stringify({
+        protoPayload: {
+          serviceName: 'aiplatform.googleapis.com',
+          methodName: 'google.cloud.aiplatform.v1.PredictionService.GenerateContent',
+          resourceName: 'projects/atlas-fixture/locations/asia-northeast1/publishers/google/models/gemini-4-neon',
+          authenticationInfo: { principalEmail: 'allUsers' },
+          status: { code: 0 },
+        },
+      }) + '\n',
+    );
+
+    const graph = scanDirectory(directory);
+    const rules = new Set(graph.findings.map(f => f.ruleId));
+    for (const expected of [
+      'iam/static-service-account-key',
+      'orgpolicy/guardrail-disabled',
+      'storage/public-access-guardrail-disabled',
+      'vertex/public-ai-endpoint',
+      'vertex/model-armor-disabled',
+      'vpcsc/permissive-perimeter',
+      'supplychain/binary-authorization-disabled',
+      'data/missing-cmek-encryption',
+      'audit/sensitive-data-access',
+    ]) {
+      assert.ok(rules.has(expected), `Expected 2026 rule ${expected}, got: ${[...rules].join(', ')}`);
+    }
+
+    assert.ok(
+      graph.paths.some(
+        p =>
+          p.nodes[0]?.startsWith('entry:iam:sa-key:') &&
+          p.description.includes('Secret Manager'),
+      ),
+      'Static SA key should form an attack path to Secret Manager secrets',
+    );
+    assert.ok(
+      graph.paths.some(
+        p =>
+          p.nodes[0] === 'entry:vertex:public' &&
+          p.description.includes('Public LLM Endpoint'),
+      ),
+      'Public Vertex AI endpoint should form an attack path',
+    );
+
+    const proposals = proposeRemediations(graph.findings, directory);
+    const diffs = proposals.map(p => p.diff).join('\n');
+    assert.match(diffs, /\+\s*enforced = true/);
+    assert.match(diffs, /\+\s*uniform_bucket_level_access = true/);
+    assert.match(diffs, /\+\s*public_endpoint_enabled = false/);
+    assert.match(diffs, /\+\s*filter_enforcement = "ENABLED"/);
+    assert.match(diffs, /\+\s*evaluation_mode = "REQUIRE_ATTESTATION"/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('2026 CIS & SCC GCP perimeter, Compute VM, KMS rotation, Cloud Run env, logging lock, Cloud Armor and SQL SSL rules work without false positives', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'longinus-gcp-cis-scc-'));
+  try {
+    const tf = `
+resource "google_compute_firewall" "open_ssh" {
+  name          = "allow-ssh-world"
+  network       = "prod-vpc"
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22", "5432"]
+  }
+}
+
+resource "google_compute_firewall" "safe_web" {
+  name          = "allow-https"
+  network       = "prod-vpc"
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["443"]
+  }
+}
+
+resource "google_compute_instance" "legacy_vm" {
+  name         = "bastion"
+  machine_type = "e2-medium"
+  zone         = "asia-northeast1-a"
+  metadata = {
+    serial-port-enable = "true"
+  }
+  service_account {
+    email  = "123456789-compute@developer.gserviceaccount.com"
+    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+}
+
+resource "google_kms_crypto_key" "unrotated" {
+  name     = "app-data-key"
+  key_ring = "projects/p/locations/asia-northeast1/keyRings/r"
+}
+
+resource "google_kms_crypto_key" "asymmetric_signing" {
+  name     = "artifact-signer"
+  key_ring = "projects/p/locations/asia-northeast1/keyRings/r"
+  purpose  = "ASYMMETRIC_SIGN"
+}
+
+resource "google_cloud_run_v2_service" "worker" {
+  name     = "worker"
+  location = "asia-northeast1"
+  ingress  = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  template {
+    max_instance_count = 10
+    service_account    = "worker@p.iam.gserviceaccount.com"
+    containers {
+      image = "asia-northeast1-docker.pkg.dev/p/app/worker:v1"
+      env {
+        name  = "STRIPE_API_KEY"
+        value = "literal-placeholder-not-secret-manager"
+      }
+      env {
+        name = "DB_PASSWORD"
+        value_source {
+          secret_key_ref {
+            secret  = "db-pass"
+            version = "latest"
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "google_sql_database_instance" "private_unencrypted" {
+  name                = "main-db"
+  region              = "asia-northeast1"
+  deletion_protection = true
+  settings {
+    tier              = "db-custom-2-7680"
+    availability_type = "REGIONAL"
+    ip_configuration {
+      ipv4_enabled = false
+      ssl_mode     = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+    }
+    backup_configuration {
+      enabled = true
+    }
+  }
+}
+
+resource "google_logging_project_bucket_config" "audit_bucket" {
+  project        = "atlas-fixture"
+  location       = "asia-northeast1"
+  retention_days = 365
+  locked         = false
+  bucket_id      = "_Required"
+}
+
+resource "google_compute_backend_service" "public_api" {
+  name                  = "public-api-backend"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+}
+
+resource "google_compute_backend_service" "protected_api" {
+  name                  = "protected-api-backend"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = "projects/p/global/securityPolicies/cloud-armor-waf"
+}
+`;
+    writeFileSync(join(directory, 'cis.tf'), tf);
+    const graph = scanDirectory(directory);
+    const ruleIds = new Set(graph.findings.map(f => f.ruleId));
+
+    for (const expected of [
+      'compute/open-firewall-ingress',
+      'compute/exposed-vm-instance',
+      'kms/missing-key-rotation',
+      'run/plaintext-secret-env',
+      'sql/unencrypted-public-ip',
+      'logging/unlocked-audit-bucket',
+      'network/missing-cloud-armor-waf',
+    ]) {
+      assert.ok(ruleIds.has(expected), `Expected rule ${expected} in findings: ${[...ruleIds].join(', ')}`);
+    }
+
+    assert.equal(graph.findings.filter(f => f.ruleId === 'compute/open-firewall-ingress').length, 1, 'safe_web:443 must not trigger open-firewall-ingress');
+    assert.equal(graph.findings.filter(f => f.ruleId === 'kms/missing-key-rotation').length, 1, 'ASYMMETRIC_SIGN must not trigger rotation finding');
+    assert.equal(graph.findings.filter(f => f.ruleId === 'run/plaintext-secret-env').length, 1, 'value_source.secret_key_ref must not trigger plaintext-secret-env');
+    assert.equal(graph.findings.filter(f => f.ruleId === 'network/missing-cloud-armor-waf').length, 1, 'protected_api with security_policy must not trigger missing WAF');
+
+    assert.ok(
+      graph.paths.some(p => p.nodes[0] === 'entry:compute:0.0.0.0/0' && p.severity === 'blocker' && p.confidence === 'confirmed'),
+      'Open firewall ingress must form a confirmed BLOCKER attack path',
+    );
+
+    const proposals = proposeRemediations(graph.findings, directory);
+    const diffs = proposals.map(p => p.diff).join('\n');
+    assert.match(diffs, /\+\s*source_ranges = \["10\.0\.0\.0\/8"\]/);
+    assert.match(diffs, /\+\s*ssl_mode\s*=\s*"TRUSTED_CLIENT_CERTIFICATE_REQUIRED"/);
+    assert.match(diffs, /\+\s*locked\s*=\s*true/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

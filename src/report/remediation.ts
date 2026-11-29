@@ -37,6 +37,19 @@ const advice: Record<string, string> = {
   'aws/unpinned-github-oidc': 'Constrain token.actions.githubusercontent.com:sub in assume_role_policy to a specific trusted repository (repo:owner/name:ref:refs/heads/main).',
   'azure/public-storage-blob': 'Set allow_nested_items_to_be_public = false (and allow_blob_public_access = false) on azurerm_storage_account.',
   'azure/public-database-network': 'Set public_network_access_enabled = false on Azure Database servers and route traffic through Azure Private Endpoint.',
+  'iam/static-service-account-key': 'Remove google_service_account_key from Terraform state, revoke the exported key in IAM, migrate workloads to Workload Identity Federation, and enforce constraints/iam.disableServiceAccountKeyCreation.',
+  'orgpolicy/guardrail-disabled': 'Enforce the Organization Policy guardrail (enforced = true / enforce = "TRUE") to block key creation, public storage ACLs, public Cloud SQL IPs, or default VPC networks.',
+  'storage/public-access-guardrail-disabled': 'Enable uniform_bucket_level_access = true and public_access_prevention = "enforced" on Cloud Storage buckets.',
+  'vertex/public-ai-endpoint': 'Set public_endpoint_enabled = false on Vertex AI endpoints and route inference/vector traffic privately via Private Service Connect inside VPC Service Controls.',
+  'vertex/model-armor-disabled': 'Set filter_enforcement = "ENABLED" on Model Armor prompt injection/jailbreak, malicious URI, and SDP inspection filters.',
+  'vpcsc/permissive-perimeter': 'Specify restricted_services (aiplatform, storage, bigquery, secretmanager) and remove ANY_IDENTITY wildcard ingress rules from the VPC Service Controls perimeter.',
+  'supplychain/binary-authorization-disabled': 'Require cryptographic container image attestations in Binary Authorization (REQUIRE_ATTESTATION / PROJECT_SINGLETON_POLICY_ENFORCE) instead of ALWAYS_ALLOW or DISABLED.',
+  'compute/open-firewall-ingress': 'Remove 0.0.0.0/0 and ::/0 from ingress firewall rules exposing management/DB ports or protocol "all"; restrict source_ranges to IAP (35.235.240.0/20) or private VPC CIDRs.',
+  'compute/exposed-vm-instance': 'Attach a dedicated least-privilege service account, disable serial-port-enable, and keep Shielded VM integrity controls (enable_secure_boot, enable_vtpm, enable_integrity_monitoring) enabled.',
+  'kms/missing-key-rotation': 'Set rotation_period = "7776000s" (90 days or shorter) on ENCRYPT_DECRYPT Cloud KMS crypto keys.',
+  'run/plaintext-secret-env': 'Replace literal secret env { value = "..." } definitions with Secret Manager references via value_source { secret_key_ref { ... } }.',
+  'logging/unlocked-audit-bucket': 'Set locked = true on Cloud Logging audit log buckets (note: locking a bucket permanently prevents deleting the bucket or shortening retention).',
+  'network/missing-cloud-armor-waf': 'Attach a Cloud Armor WAF security_policy (and IAP where applicable) to externally facing google_compute_backend_service resources.',
 };
 
 function readSource(root: string, file: string): string | undefined {
@@ -55,7 +68,7 @@ export function proposeRemediations(findings: Finding[], directory: string): Rem
     if (!description) continue;
     const proposal: Remediation = { findingId: finding.id, file: finding.location.file, description, diff: '', automatic: false };
     // Application-specific policy cannot safely be invented. Emit only exact, reviewable edits.
-    if (['firebase/public-read', 'firebase/public-write', 'gcp/public-ingress', 'sql/public-authorized-network', 'bigquery/public-dataset-exposure', 'sre/single-zone-database', 'aws/public-s3-bucket', 'aws/public-rds-instance', 'azure/public-storage-blob', 'azure/public-database-network'].includes(finding.ruleId)) {
+    if (['firebase/public-read', 'firebase/public-write', 'gcp/public-ingress', 'sql/public-authorized-network', 'sql/unencrypted-public-ip', 'bigquery/public-dataset-exposure', 'sre/single-zone-database', 'aws/public-s3-bucket', 'aws/public-rds-instance', 'azure/public-storage-blob', 'azure/public-database-network', 'orgpolicy/guardrail-disabled', 'storage/public-access-guardrail-disabled', 'vertex/public-ai-endpoint', 'vertex/model-armor-disabled', 'supplychain/binary-authorization-disabled', 'compute/open-firewall-ingress', 'kms/missing-key-rotation', 'logging/unlocked-audit-bucket'].includes(finding.ruleId)) {
       try {
         const file = finding.location.file;
         if (!sources.has(file)) {
@@ -79,6 +92,14 @@ export function proposeRemediations(findings: Finding[], directory: string): Rem
               .replace(/\bALLOW_ALL\b/g, 'ALLOW_INTERNAL_ONLY');
           } else if (finding.ruleId === 'sql/public-authorized-network') {
             updated = line.replace(/"0\.0\.0\.0\/0"/g, '"127.0.0.1/32"');
+          } else if (finding.ruleId === 'sql/unencrypted-public-ip') {
+            updated = line.replace(/"ALLOW_UNENCRYPTED_AND_ENCRYPTED"/g, '"TRUSTED_CLIENT_CERTIFICATE_REQUIRED"');
+          } else if (finding.ruleId === 'compute/open-firewall-ingress') {
+            updated = line.replace(/"0\.0\.0\.0\/0"/g, '"10.0.0.0/8"').replace(/"::\/0"/g, '"fd00::/8"');
+          } else if (finding.ruleId === 'kms/missing-key-rotation') {
+            updated = line.replace(/(\brotation_period\s*=\s*)"\d+s"/, '$1"7776000s"');
+          } else if (finding.ruleId === 'logging/unlocked-audit-bucket') {
+            updated = line.replace(/(\blocked\s*=\s*)false\b/, '$1true');
           } else if (finding.ruleId === 'bigquery/public-dataset-exposure') {
             updated = line.replace(/"all(?:Authenticated)?Users"/g, '"projectReaders"');
           } else if (finding.ruleId === 'sre/single-zone-database') {
@@ -92,6 +113,16 @@ export function proposeRemediations(findings: Finding[], directory: string): Rem
             updated = line.replace(/\b(allow_(?:nested_items_to_be_public|blob_public_access)\s*=\s*)true\b/g, '$1false');
           } else if (finding.ruleId === 'azure/public-database-network') {
             updated = line.replace(/\b(public_network_access_enabled\s*=\s*)true\b/g, '$1false');
+          } else if (finding.ruleId === 'orgpolicy/guardrail-disabled') {
+            updated = line.replace(/\b(enforced?\s*=\s*)false\b/g, '$1true').replace(/\b(enforce\s*=\s*)"FALSE"/g, '$1"TRUE"');
+          } else if (finding.ruleId === 'storage/public-access-guardrail-disabled') {
+            updated = line.replace(/\b(uniform_bucket_level_access\s*=\s*)false\b/g, '$1true').replace(/\b(public_access_prevention\s*=\s*)"inherited"/g, '$1"enforced"');
+          } else if (finding.ruleId === 'vertex/public-ai-endpoint') {
+            updated = line.replace(/\b(public_endpoint_enabled\s*=\s*)true\b/g, '$1false');
+          } else if (finding.ruleId === 'vertex/model-armor-disabled') {
+            updated = line.replace(/\b(filter_enforcement\s*=\s*)"DISABLED"/gi, '$1"ENABLED"');
+          } else if (finding.ruleId === 'supplychain/binary-authorization-disabled') {
+            updated = line.replace(/\b(evaluation_mode\s*=\s*)"ALWAYS_ALLOW"/g, '$1"REQUIRE_ATTESTATION"').replace(/\b(evaluation_mode\s*=\s*)"DISABLED"/g, '$1"PROJECT_SINGLETON_POLICY_ENFORCE"');
           } else {
             // Use source offsets so comments and quoted values on the line stay untouched.
             const code = strippedLines[finding.location.line - 1]

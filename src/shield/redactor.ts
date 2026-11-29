@@ -30,6 +30,14 @@ const SECRET_IDENT_RE = new RegExp(
   'i',
 );
 
+const FAST_TOKEN_CANDIDATE_RE =
+  /(?:AIza|AKIA|ASIA|gh[pousr]_|github_pat_|xox[baprs]-|sk-|rk_live_|ya29\.|eyJ|bearer\s|:\/\/|[;?&])/i;
+const FAST_SECRET_KEYWORD_RE = new RegExp(SECRET_KEYWORD_GROUP, 'i');
+const FAST_SECRET_OR_AUTH_RE = new RegExp(
+  `(?:${SECRET_KEYWORD_GROUP}|TOKEN|AUTHORIZATION)`,
+  'i',
+);
+
 interface TokenShapePattern {
   regex: RegExp;
   replacement: string | ((substring: string, ...args: string[]) => string);
@@ -327,19 +335,28 @@ function stripTrailingCodeComment(text: string): string {
 }
 
 function applyTokenShapePatterns(line: string): { text: string; count: number } {
+  if (!FAST_TOKEN_CANDIDATE_RE.test(line)) {
+    return { text: line, count: 0 };
+  }
   let current = line;
   let count = 0;
 
   for (const { regex, replacement } of TOKEN_SHAPE_PATTERNS) {
-    const cloned = new RegExp(regex.source, regex.flags);
-    const matches = current.match(cloned);
-    if (matches && matches.length > 0) {
-      count += matches.length;
-      if (typeof replacement === 'string') {
-        current = current.replace(cloned, replacement);
-      } else {
-        current = current.replace(cloned, replacement);
-      }
+    regex.lastIndex = 0;
+    let delta = 0;
+    const updated =
+      typeof replacement === 'string'
+        ? current.replace(regex, () => {
+            delta += 1;
+            return replacement;
+          })
+        : current.replace(regex, (...args: unknown[]) => {
+            delta += 1;
+            return replacement(args[0] as string, ...(args.slice(1, -2) as string[]));
+          });
+    if (delta > 0) {
+      count += delta;
+      current = updated;
     }
   }
   return { text: current, count };
@@ -573,12 +590,12 @@ function redactGeneralCodeLine(
   const isQuotedCodeLang = ext !== undefined && QUOTED_STRING_CODE_EXTS.has(ext);
 
   // 1. Scan LHS secret assignments / properties / fallback operators left-to-right
-  let searchPos = 0;
-  while (searchPos < current.length) {
-    const lhsRe = new RegExp(SECRET_LHS_OPERATOR_RE.source, 'gi');
-    lhsRe.lastIndex = searchPos;
-    const match = lhsRe.exec(current);
-    if (!match) break;
+  if (FAST_SECRET_KEYWORD_RE.test(current)) {
+    let searchPos = 0;
+    while (searchPos < current.length) {
+      SECRET_LHS_OPERATOR_RE.lastIndex = searchPos;
+      const match = SECRET_LHS_OPERATOR_RE.exec(current);
+      if (!match) break;
 
     const dockerIdent = match[1];
     const dockerOp = match[2];
@@ -824,44 +841,46 @@ function redactGeneralCodeLine(
     }
 
     searchPos = rhsStart;
+    }
   }
 
   // 2. Scan setter / env-default calls (`setString('session_token', 'secret')`, `os.environ.get("API_KEY", "fallback")`, `headers.set(...)`)
-  let callPos = 0;
-  while (callPos < current.length) {
-    const callRe = new RegExp(SECRET_CALL_ARG_PAIR_RE.source, 'gi');
-    callRe.lastIndex = callPos;
-    const callMatch = callRe.exec(current);
-    if (!callMatch) break;
+  if (current.includes('(') && FAST_SECRET_OR_AUTH_RE.test(current)) {
+    let callPos = 0;
+    while (callPos < current.length) {
+      SECRET_CALL_ARG_PAIR_RE.lastIndex = callPos;
+      const callMatch = SECRET_CALL_ARG_PAIR_RE.exec(current);
+      if (!callMatch) break;
 
-    const valStart = callMatch.index + callMatch[0].length;
-    const afterMatch = current.slice(valStart);
-    if (/^\s*(?:\/\/.*|#.*)?$/.test(afterMatch)) {
-      nextState = { kind: 'pending_call', stage: 'await_val', remainingLines: 5 };
-      return { text: current, count, nextState };
-    }
-
-    const exprQuoted = redactQuotesInRhsExpression(current, valStart, true, null);
-    if (exprQuoted.handled) {
-      current = exprQuoted.newLine;
-      count += exprQuoted.countDelta;
-      callPos = Math.max(valStart + 1, exprQuoted.nextCursor);
-      if (exprQuoted.nextState) {
-        nextState = exprQuoted.nextState;
+      const valStart = callMatch.index + callMatch[0].length;
+      const afterMatch = current.slice(valStart);
+      if (/^\s*(?:\/\/.*|#.*)?$/.test(afterMatch)) {
+        nextState = { kind: 'pending_call', stage: 'await_val', remainingLines: 5 };
         return { text: current, count, nextState };
       }
-      continue;
+
+      const exprQuoted = redactQuotesInRhsExpression(current, valStart, true, null);
+      if (exprQuoted.handled) {
+        current = exprQuoted.newLine;
+        count += exprQuoted.countDelta;
+        callPos = Math.max(valStart + 1, exprQuoted.nextCursor);
+        if (exprQuoted.nextState) {
+          nextState = exprQuoted.nextState;
+          return { text: current, count, nextState };
+        }
+        continue;
+      }
+      callPos = valStart + 1;
     }
-    callPos = valStart + 1;
   }
 
   // 3. Detect multiline setter / env-default call opening `(` at end of line (`os.environ.get(\n "API_KEY",\n "SECRET")`)
-  if (nextState === null && SECRET_CALL_OPEN_EOL_RE.test(current)) {
+  if (nextState === null && current.includes('(') && SECRET_CALL_OPEN_EOL_RE.test(current)) {
     nextState = { kind: 'pending_call', stage: 'await_key', remainingLines: 6 };
   }
 
   // 4. Detect Cloud Run / K8s YAML or JSON `- name: API_SECRET` followed by `value: "..."`
-  if (nextState === null) {
+  if (nextState === null && current.includes(':') && FAST_SECRET_OR_AUTH_RE.test(current)) {
     const envNameMatch = current.match(YAML_ENV_NAME_LINE_RE);
     if (envNameMatch) {
       nextState = {
@@ -1175,7 +1194,7 @@ export function redactSecretsPreserveLines(
     }
 
     // 2. Detect start of PEM / Private Key block (takes priority over any pending_* lookahead state)
-    if (PEM_BEGIN_RE.test(line)) {
+    if (line.includes('-----BEGIN ') && PEM_BEGIN_RE.test(line)) {
       const beginPos = line.search(PEM_BEGIN_RE);
       const prefixPart =
         beginPos > 0
@@ -1520,6 +1539,16 @@ export function redactSecrets(
   input: string,
   options?: { isEnvFile?: boolean; ext?: string },
 ): RedactionResult {
+  if (
+    !options?.isEnvFile &&
+    !input.includes('\n') &&
+    !input.includes('\r') &&
+    !input.includes('-----BEGIN ') &&
+    !FAST_TOKEN_CANDIDATE_RE.test(input) &&
+    !FAST_SECRET_OR_AUTH_RE.test(input)
+  ) {
+    return { redactedText: input, redactionCount: 0 };
+  }
   const res = redactSecretsPreserveLines(input, options);
   return {
     redactedText: res.redactedText,

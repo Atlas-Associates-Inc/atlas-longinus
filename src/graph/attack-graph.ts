@@ -668,7 +668,7 @@ function isRecognizedInputFile(file: string, name: string): boolean {
 }
 
 /** Offline scan. Symlinks are deliberately not followed, including config references. */
-export function scanDirectory(directory: string): GraphResult {
+export function scanDirectory(directory: string, options?: { excludeTopDirs?: ReadonlySet<string> }): GraphResult {
   const diagnostics = emptyGraph(), graphs: GraphResult[] = [diagnostics];
   const declarations: TerraformResource[] = [], files: string[] = [];
   const grantSources = new Map<string, string>();
@@ -700,6 +700,9 @@ export function scanDirectory(directory: string): GraphResult {
       const names = readdirSync(path).sort(compare);
       for (const name of names) {
         const child = join(path, name), file = display(child);
+        if (depth === 0 && options?.excludeTopDirs?.has(name)) {
+          continue;
+        }
         if (EXCLUDED_DIRS.has(name)) {
           try { if (lstatSync(child).isFile()) continue; } catch {}
           if (name !== '.git' && name !== 'node_modules') skipped.add(name);

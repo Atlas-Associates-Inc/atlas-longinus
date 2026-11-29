@@ -9,6 +9,7 @@ import { runCli } from '../src/shield/cli.ts';
 import {
   classifySafeGeminiFallbackReason,
   executeDefensiveAudit,
+  extractInteractionModelOutputText,
   scanPortfolioDirectory,
   selectOptimalReasoningLevel,
   validateAndTransformGeminiOutput,
@@ -1243,6 +1244,14 @@ describe('Longinus Defensive Security Invariants', () => {
           '  res.set("Cache-Control", "no-store");',
           '  res.status(410).json({ retired: true });',
           '});',
+          'exports.wellKnownAppleAppSiteAssociation = onRequest((req, res) => {',
+          '  const teamId = process.env.APPLE_TEAM_ID;',
+          '  res.json({ teamId });',
+          '});',
+          'exports.wellKnownAssetLinks = onRequest((req, res) => {',
+          '  const fp = process.env.ANDROID_FP;',
+          '  res.json({ fp });',
+          '});',
           'exports.unprotectedMutator = onRequest({ region: "asia-northeast1" }, async (req, res) => {',
           '  await db.collection("orders").add(req.body);',
           '  res.status(200).json({ ok: true });',
@@ -1486,6 +1495,233 @@ describe('Longinus Defensive Security Invariants', () => {
       assert.match(stdout, /未使用ディレクトリの削除可否確認/);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('extractInteractionModelOutputText parses May 2026 REST steps, fails closed on function calls, and live audit handles REST steps', async (t) => {
+    const validCatalogJson = JSON.stringify({
+      executivePostureId: 'POSTURE_HARDENED_CONTINUOUS_CI',
+      strideMatrix: [
+        {
+          category: 'Spoofing',
+          exposureScore: 10,
+          readinessScore: 90,
+          riskCatalogId: 'SPOOFING_ORIGIN_AND_TOKEN_GAP',
+          defenseCatalogId: 'DEF_STRICT_ORIGIN_CSRF_APPCHECK',
+        },
+      ],
+      priorityRoadmap: [
+        {
+          phaseId: 'PHASE_3_CI',
+          targetStack: 'supply-chain-secrets',
+          playbookId: 'PLAYBOOK_SUPPLY_CHAIN_SHA_PIN',
+        },
+      ],
+      architecturalFindings: [],
+    });
+
+    const restResponse = {
+      id: 'int_may2026',
+      status: 'completed',
+      steps: [
+        { type: 'thought', summary: [{ type: 'text', text: 'Internal reasoning' }], signature: 'sig1' },
+        { type: 'model_output', content: [{ type: 'text', text: validCatalogJson }] },
+      ],
+    };
+    assert.equal(extractInteractionModelOutputText(restResponse), validCatalogJson);
+
+    assert.throws(() =>
+      extractInteractionModelOutputText({
+        status: 'requires_action',
+        steps: [{ type: 'function_call', id: 'fc_1', name: 'exec', arguments: {} }],
+      }),
+    );
+    assert.throws(() =>
+      extractInteractionModelOutputText({
+        status: 'incomplete',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: validCatalogJson }] }],
+      }),
+    );
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-rest-steps-'));
+    try {
+      await fs.writeFile(path.join(tmpDir, 'index.ts'), 'export const healthy = () => 1;\n', 'utf8');
+      t.mock.method(globalThis, 'fetch', async () => {
+        return new Response(JSON.stringify(restResponse), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+      const report = await executeDefensiveAudit({
+        targetPath: tmpDir,
+        mode: 'gemini-4-neon',
+        apiKeyOverride: 'synthetic-test-key',
+      });
+      assert.equal(report.geminiLiveUsed, true);
+      assert.equal(report.geminiFallbackReason, undefined);
+      assert.match(report.executiveSummary, /主要な信頼境界に致命的な露出は認められません/);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('LNG-FB-006 flags Data Connect PUBLIC mutations and sensitive queries while passing public catalogs and @auth(level: USER)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-dataconnect-'));
+    try {
+      await fs.mkdir(path.join(tmpDir, 'dataconnect', 'connector'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'dataconnect', 'connector', 'queries.gql'),
+        [
+          '# Public wine catalog lookup',
+          'query ListPublicWines @auth(level: PUBLIC) {',
+          '  wines { id name }',
+          '}',
+          'query GetUserWallet($uid: String!) @auth(level: PUBLIC) {',
+          '  wallets(where: { ownerUid: { eq: $uid } }) { balance }',
+          '}',
+          'mutation CreateOrder($total: Int!) @auth(level: PUBLIC) {',
+          '  order_insert(data: { total: $total })',
+          '}',
+          'mutation UpdateOwnProfile($name: String!) @auth(level: USER) {',
+          '  user_update(key: { uid_expr: "auth.uid" }, data: { name: $name })',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      const report = await executeDefensiveAudit({
+        targetPath: tmpDir,
+        mode: 'deterministic',
+      });
+      const fb006 = report.findings.filter((f) => f.ruleId === 'LNG-FB-006');
+      assert.equal(fb006.length, 2, `Expected 2 Data Connect findings, got: ${JSON.stringify(fb006)}`);
+      assert.equal(fb006.some((f) => f.severity === 'critical' && f.line === 8), true);
+      assert.equal(fb006.some((f) => f.severity === 'high' && f.line === 5), true);
+      assert.ok(
+        report.stackSummaries
+          .find((s) => s.stack === 'flutter-firebase')
+          ?.verifiedControls.includes('Firebase Data Connect @auth Guard'),
+      );
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('redactor fast paths preserve exact multiline/single-line detection accuracy on large files within bounded runtime', () => {
+    const canaryAws = `${'AKIA'}${'Z'.repeat(16)}`;
+    const lines: string[] = [];
+    for (let i = 0; i < 10_000; i++) {
+      lines.push(`export function computeMetric${i}(x: number): number { return (x * ${i % 97}) + 1; }`);
+    }
+    lines[1234] = `const leakedAws = "${canaryAws}";`;
+    lines[5678] = 'const webhook_secret = "CANARY_FASTPATH_LHS_01";';
+    const bigSource = lines.join('\n');
+
+    const start = performance.now();
+    const res = redactSecretsPreserveLines(bigSource, { ext: '.ts' });
+    const elapsedMs = performance.now() - start;
+
+    assert.equal(res.redactedLines.length, 10_000);
+    assert.equal(res.redactionCount, 2);
+    assert.deepEqual(res.redactedLineNumbers, [1235, 5679]);
+    assert.ok(!res.redactedText.includes(canaryAws));
+    assert.ok(!res.redactedText.includes('CANARY_FASTPATH_LHS_01'));
+    assert.ok(elapsedMs < 500, `Expected 10k-line redaction < 500ms, got ${elapsedMs.toFixed(2)}ms`);
+
+    assert.deepEqual(redactSecrets('const plainBenignValue = 42;'), {
+      redactedText: 'const plainBenignValue = 42;',
+      redactionCount: 0,
+    });
+  });
+
+  it('POST /api/blueprint enforces Zero-Trust CSRF/Origin/Fetch-Metadata guards and /api/audit includes consultingSummary', async () => {
+    const { server, url } = await startLonginusServer(0);
+    const port = new URL(url).port;
+    try {
+      const htmlRes = await fetch(url, {
+        headers: { Host: `127.0.0.1:${port}` },
+      });
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      const csrfMatch = html.match(/<meta name="longinus-csrf" content="([0-9a-f]{64})"/);
+      assert.ok(csrfMatch, 'Index HTML must render a 64-hex CSRF meta token');
+      const csrf = csrfMatch[1];
+
+      // 1. Cross-site / missing Fetch Metadata / missing CSRF must be rejected with 403
+      const blocked = await fetch(`${url}/api/blueprint`, {
+        method: 'POST',
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: `http://127.0.0.1:${port}`,
+          'Content-Type': 'application/json',
+          'X-Longinus-Csrf': csrf,
+        },
+        body: JSON.stringify({ targetPath: FIXTURE_ROOT }),
+      });
+      assert.equal(blocked.status, 403);
+
+      // 2. Reject unknown fields with 400
+      const badSchema = await fetch(`${url}/api/blueprint`, {
+        method: 'POST',
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: `http://127.0.0.1:${port}`,
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+          'X-Longinus-Csrf': csrf,
+        },
+        body: JSON.stringify({ targetPath: FIXTURE_ROOT, unknownParam: true }),
+      });
+      assert.equal(badSchema.status, 400);
+
+      // 3. Valid POST /api/blueprint returns full 9-section unified blueprint + Mermaid + Craft + ECDSA P-256
+      const bpRes = await fetch(`${url}/api/blueprint`, {
+        method: 'POST',
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: `http://127.0.0.1:${port}`,
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+          'X-Longinus-Csrf': csrf,
+        },
+        body: JSON.stringify({
+          targetPath: path.join(PROJECT_ROOT, 'fixtures', 'vulnerable-enterprise'),
+          audience: 'municipal',
+          lang: 'ja',
+          emitPatch: true,
+        }),
+      });
+      assert.equal(bpRes.status, 200);
+      assert.match(bpRes.headers.get('content-type') ?? '', /text\/markdown/);
+      const bpText = await bpRes.text();
+      assert.match(bpText, /# LONGINUS — 自律型クラウド・DX・AI コンサルティング＆セキュリティ設計書/);
+      assert.match(bpText, /地方自治体・ガバメントクラウド向け/);
+      assert.match(bpText, /```mermaid\nflowchart LR/);
+      assert.match(bpText, /## 8\. 米国国防総省規格 DoD 5220\.22-M 消去＆ECDSA P-256 暗号署名入りデータ破棄証明書/);
+      assert.match(bpText, /## 9\. 4-Stack ソースコード＆1,529種シークレット防衛シールド統合監査/);
+
+      // 4. Valid POST /api/audit includes consultingSummary with WBS audience projections
+      const auditRes = await fetch(`${url}/api/audit`, {
+        method: 'POST',
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: `http://127.0.0.1:${port}`,
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+          'X-Longinus-Csrf': csrf,
+        },
+        body: JSON.stringify({
+          targetPath: path.join(PROJECT_ROOT, 'fixtures', 'vulnerable-enterprise'),
+          mode: 'deterministic',
+        }),
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = await auditRes.json();
+      assert.ok(auditJson.consultingSummary);
+      assert.equal(auditJson.consultingSummary.cloudScanStatus, 'COMPLETE');
+      assert.ok(auditJson.consultingSummary.attackPathsCount >= 1);
+      assert.ok(auditJson.consultingSummary.wbsByAudience.enterprise.totalJpy > auditJson.consultingSummary.wbsByAudience.sme.totalJpy);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

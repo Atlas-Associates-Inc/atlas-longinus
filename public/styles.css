@@ -327,6 +327,108 @@ body {
   background: #e2e8f0;
 }
 
+/* Audience Selector Fieldset */
+.audience-fieldset {
+  grid-column: 1 / -1;
+  margin: 0.15rem 0 0 0;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.audience-fieldset legend {
+  padding-inline: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.audience-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+}
+
+.audience-radio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  accent-color: var(--blue);
+}
+
+.pillar-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-block: 0.65rem;
+}
+
+.attack-path-list {
+  list-style: none;
+  margin: 0.4rem 0 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.attack-path-item {
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--blue);
+  background: var(--bg-subtle);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.attack-path-item.exposed {
+  border-inline-start-color: var(--crimson);
+  background: var(--crimson-soft);
+  color: var(--crimson-ink);
+}
+
+.craft-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.craft-meter-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.15fr) auto minmax(80px, 0.85fr);
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.79rem;
+}
+
+.craft-meter-label {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.craft-meter-note {
+  color: var(--text-muted);
+  font-size: 0.73rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .craft-meter-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .craft-meter-note {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+}
+
 .status-banner {
   margin: 0.75rem 0 0 0;
   font-size: 0.82rem;
@@ -917,17 +1019,47 @@ dialog::backdrop {
 /* Print Layout */
 @page {
   size: A4 landscape;
-  margin: 12mm;
+  margin: 9mm;
 }
 
 @media print {
+  html,
+  body {
+    font-size: 12px;
+    line-height: 1.38;
+  }
   .topbar {
     position: static;
+  }
+  .topbar-inner {
+    padding: 0.45rem 0.75rem;
   }
   .preset-group,
   .audit-form,
   .filter-bar {
     display: none;
+  }
+  .isolated-region {
+    content-visibility: visible;
+  }
+  .main-shell {
+    padding: 0.25rem;
+    gap: 0.55rem;
+  }
+  .card {
+    padding: 0.55rem 0.75rem;
+    box-shadow: none;
+  }
+  .section-head {
+    margin-block-end: 0.5rem;
+  }
+  .luxury-table {
+    font-size: 0.74rem;
+  }
+  .luxury-table thead th,
+  .luxury-table tbody th,
+  .luxury-table tbody td {
+    padding: 0.38rem 0.5rem;
   }
   .table-wrapper {
     max-block-size: none;

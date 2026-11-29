@@ -1,5 +1,5 @@
 import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, ReportLanguage, Severity } from '../types.ts';
-import type { AuditReport } from '../shield/types.ts';
+import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
 import { executeEphemeralFernetDoDCycle } from '../airlock/destruction-certificate.ts';
 import { redactSecrets } from '../airlock/sanitizer.ts';
 
@@ -72,6 +72,19 @@ const RULE_TITLE_JA: Record<string, string> = {
   'aws/unpinned-github-oidc': 'AWS IAMロールのGitHub OIDCリポジトリ制約 (sub) 欠如',
   'azure/public-storage-blob': 'Azure Storage Accountの匿名パブリックBlobアクセス許可',
   'azure/public-database-network': 'Azure Databaseサーバーのパブリックネットワークアクセス有効化',
+  'iam/static-service-account-key': 'Terraform管理の静的サービスアカウント鍵（JSON鍵）作成',
+  'orgpolicy/guardrail-disabled': 'Google Cloud Organization Policy セキュリティガードレール無効化',
+  'storage/public-access-guardrail-disabled': 'Cloud Storage 均一アクセス制御 (UBLA) / 公開防止ガード無効化',
+  'vertex/public-ai-endpoint': 'Vertex AI / Vector Search エンドポイントのパブリック公開',
+  'vertex/model-armor-disabled': 'Google Cloud Model Armor プロンプト防御フィルタ無効化',
+  'vpcsc/permissive-perimeter': 'VPC Service Controls (VPC-SC) 境界の広域バイパス／空制限',
+  'supplychain/binary-authorization-disabled': 'Binary Authorization コンテナ署名検証のバイパス設定',
+  'compute/open-firewall-ingress': 'VPCファイアウォール管理・DBポート等の全インターネット公開 (0.0.0.0/0)',
+  'compute/exposed-vm-instance': 'Compute Engine VM のShielded制御無効化・シリアルポート開放・過剰権限SA',
+  'kms/missing-key-rotation': 'Cloud KMS 対称暗号鍵の90日以内自動ローテーション未設定 (KMS_KEY_NOT_ROTATED)',
+  'run/plaintext-secret-env': 'Cloud Run / Functions 環境変数への平文シークレット直書き',
+  'logging/unlocked-audit-bucket': 'Cloud Logging 監査ログバケットの WORM ロック無効化 (locked = false)',
+  'network/missing-cloud-armor-waf': '外部 Load Balancer Backend の Cloud Armor WAF / IAP 未接続',
 };
 
 const RULE_MESSAGE_JA: Record<string, string> = {
@@ -101,6 +114,19 @@ const RULE_MESSAGE_JA: Record<string, string> = {
   'aws/unpinned-github-oidc': 'AWS IAM ロールの assume_role_policy で token.actions.githubusercontent.com:sub によるリポジトリ固定条件が欠如しています。',
   'azure/public-storage-blob': 'Azure Storage Account で allow_nested_items_to_be_public = true が有効化されており、匿名アクセスによるBlob列挙・漏洩リスクがあります。',
   'azure/public-database-network': 'Azure Database サーバーで public_network_access_enabled = true が有効化されており、パブリックネットワークから到達可能です。',
+  'iam/static-service-account-key': 'google_service_account_key により長寿命秘密鍵が Terraform State に永続化されます。Workload Identity Federation へ移行してください。',
+  'orgpolicy/guardrail-disabled': '鍵発行禁止・UBLA・公開SQL禁止などの重要な Organization Policy 制約が明示的に無効化されています。',
+  'storage/public-access-guardrail-disabled': 'uniform_bucket_level_access = false または public_access_prevention = "inherited" によりレガシーACLや誤公開リスクが残存しています。',
+  'vertex/public-ai-endpoint': 'Vertex AI Endpoint / Vector Search Index Endpoint が公開インターネットに露出しています。Private Service Connect + VPC-SC 内へ隔離してください。',
+  'vertex/model-armor-disabled': 'Model Armor テンプレートの防御フィルタが DISABLED、またはプロンプトインジェクション検知が欠落しています。',
+  'vpcsc/permissive-perimeter': 'VPC Service Controls 境界で restricted_services が空、または ANY_IDENTITY + ワイルドカード "*" によりデータ持ち出し遮断が機能していません。',
+  'supplychain/binary-authorization-disabled': 'Binary Authorization が ALWAYS_ALLOW または DISABLED に設定されており、未署名コンテナの本番デプロイを阻止できません。',
+  'compute/open-firewall-ingress': 'VPCファイアウォールの source_ranges に 0.0.0.0/0 または ::/0 が指定され、SSH/RDP/DBポートまたは全プロトコルが外部公開されています。',
+  'compute/exposed-vm-instance': 'Compute Engine VM で既定SA + cloud-platform スコープ利用、シリアルポート有効化、または Shielded VM 保護の無効化が検出されました。',
+  'kms/missing-key-rotation': 'Cloud KMS 対称暗号鍵 (ENCRYPT_DECRYPT) に 90日以内 (<= 7776000s) の自動ローテーション周期が設定されていません。',
+  'run/plaintext-secret-env': 'Cloud Run / Functions の環境変数に SECRET / KEY / PASSWORD 等が Secret Manager 参照ではなく平文リテラルで定義されています。',
+  'logging/unlocked-audit-bucket': 'Cloud Logging の監査ログバケットで locked = false が明示されており、改ざん・保持期間短縮による証跡隠滅が可能です。',
+  'network/missing-cloud-armor-waf': '外部公開 Load Balancer の Backend Service に Cloud Armor WAF (security_policy) または IAP が関連付けられていません。',
 };
 
 const RULE_DEEP_RATIONALE_JA: Record<string, string> = {
@@ -108,16 +134,16 @@ const RULE_DEEP_RATIONALE_JA: Record<string, string> = {
   'firebase/public-write': '【背景・攻撃メカニズム】未認証または無条件の書き込み許可により、攻撃者が任意のJSONペイロードや悪성スクリプト格納オブジェクトを直接注入でき、DB汚染・ストレージ踏み台化・無制限書き込みによる課金爆発（Denial-of-Wallet）を引き起こします。【最新知見による根治策】`request.auth != null` に加え、オーナーシップ一致検証・スキーマ型検証・`request.resource.size` 上限および管理者ロール検証（`request.auth.token.admin == true`）を組み合わせてください。',
   'firebase/recursive-wildcard': '【背景・攻撃メカニズム】Firestore/Storage のセキュリティルールは「いずれか1つの match ブロックが true を返せば許可（OR評価）」される仕様です。上位で `{document=**}` や `{allPaths=**}` に公開許可を与えると、下位サブコレクションで厳格なルールを書いても全てバイパスされます。【最新知見による根治策】再帰ワイルドカードでの広域許可を廃止し、明示的なコレクション単位のマッチと `allow get` / `allow list` の粒度分離を徹底してください。',
   'firebase/privilege-fields': '【背景・攻撃メカニズム】ドキュメント全体の `update` を許可しフィールド制限を省くと、クライアントから `{"role":"admin","plan":"enterprise","isVerified":true}` を送信する Mass Assignment（権限昇格）攻撃が成立します。【最新知見による根治策】作成時は `request.resource.data.keys().hasOnly([...])`、更新時は `request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])` を強制し、特権属性の不変性（Immutability）をCEL ASTレベルで保証してください。',
-  'gcp/public-service': '【背景・攻撃メカニズム】Cloud Run / Cloud Functions に `allUsers` または `allAuthenticatedUsers` の Invoker 権限を付与すると、IAM認証層を通過してアプリケーションエンドポイントが直接インターネットに露出します。内部APIや管理バッチの場合、認証バイパスやL7 DDoS/課金攻撃の直撃を受けます。【最新知見による根治策】内部マイクロサービスは `roles/run.invoker` を呼び出し元の専用サービスアカウントのみに限定し、公開Web APIの場合は Cloud Armor + IAP または API Gateway 経由に集約してください。',
-  'gcp/public-ingress': '【背景・攻撃メカニズム】`INGRESS_TRAFFIC_ALL` が有効な状態では、VPC外部からデフォルトの `.run.app` / `.cloudfunctions.net` URL へ直接トラフィックを送信でき、WAF（Cloud Armor）やロードバランサーのセキュリティ統制を迂回されるリスクがあります。【最新知見による根治策】`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` または `INGRESS_TRAFFIC_INTERNAL_ONLY` に設定し、全ての外部通信を Cloud Load Balancing + Cloud Armor 経由に強制してください。',
+  'gcp/public-service': '【背景・攻撃メカニズム】Cloud Run / Cloud Functions に `allUsers` または `allAuthenticatedUsers` の Invoker 権限を付与すると、IAM認証層を通過してアプリケーションエンドポイントが直接インターネットに露出します。内部APIや管理バッチの場合、認証バイパスやL7 DDoS/課金攻撃の直撃を受けます。【最新知見による根治策】内部マイクロサービスは `roles/run.invoker` を呼び出し元の専用サービスアカウントのみに限定し、公開Web APIの場合は External Application Load Balancer + Cloud Armor WAF + IAP（および Cloud Run Direct VPC Egress）経由に集約してください。',
+  'gcp/public-ingress': '【背景・攻撃メカニズム】`INGRESS_TRAFFIC_ALL` が有効な状態では、VPC外部からデフォルトの `.run.app` / `.cloudfunctions.net` URL へ直接トラフィックを送信でき、WAF（Cloud Armor）やロードバランサーのセキュリティ統制を迂回されるリスクがあります。【最新知見による根治策】`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` または `INGRESS_TRAFFIC_INTERNAL_ONLY` に設定し、全ての外部通信を Cloud Load Balancing + Cloud Armor WAF 経由に強制してください。',
   'iam/default-service-account': '【背景・攻撃メカニズム】Compute Engine / App Engine / Cloud Build のデフォルトSAはプロジェクト編集者（`roles/editor`）相当の広範な権限を持つケースが多く、1つのワークロードでSSRFやRCEが発生すると、メタデータサーバー（`169.254.169.254`）からOAuthトークンを窃取されプロジェクト全体が掌握されます。【最新知見による根治策】ワークロード毎に専用の最小権限SAを作成し、リソース単位のIAMバインディングに分離してください。',
   'iam/privilege-escalation': '【背景・攻撃メカニズム】プロジェクト階層での `roles/iam.serviceAccountUser`、`serviceAccountTokenCreator`、`iam.securityAdmin`、`resourcemanager.projectIamAdmin` 付与は、上位権限SAへのなりすまし（Impersonation / `actAs` / トークン発行）を介した水平・垂直権限昇格チェーン（Privilege Escalation Path）を形成します。【最新知見による根治策】プロジェクト全体のバインディングを廃止し、`google_service_account_iam_member` で特定の非特権ランタイムSAリソース単体にのみスコープを限定してください。',
   'wif/unpinned-provider': '【背景・攻撃メカニズム】GitHub Actions 等の OIDC Workload Identity Pool Provider で `attribute_condition` によるリポジトリ制約がない場合、同一IdP（GitHub上の任意の第三者リポジトリやフォーク）から発行されたJWTトークンで本番GCPサービスアカウントへ認証・侵入される致命的な横断侵害が成立します。【最新知見による根治策】`attribute_condition = "assertion.repository == \'owner/repo\' && assertion.ref == \'refs/heads/main\'"` のようにリポジトリとブランチを暗号学的にピン留めしてください。',
-  'gke/node-identity-exposure': '【背景・攻撃メカニズム】Workload Identity 未設定かつノードプールが既定Compute SAや `cloud-platform` スコープを持つ場合、コンテナ内の任意のPodからノードのメタデータサーバー経由でGCPプロジェクト全体のトークンを奪取可能です。【最新知見による根治策】クラスタで `workload_identity_config` を有効化して Pod 単位の IAM 境界を確立し、ノードプールには最小権限の専用SAを割り当ててください。',
-  'sql/public-authorized-network': '【背景・攻撃メカニズム】Cloud SQL の `authorized_networks` に `0.0.0.0/0` を設定すると、全世界のボットネットからDBポート（5432/3306）へ直接ブルートフォース攻撃・ゼロデイ攻撃・クレデンシャルスタッフィングが可能になります。【最新知見による根治策】`0.0.0.0/0` を即時削除し、Private Service Connect (PSC) または Private IP + Cloud SQL Auth Proxy（IAM認証・mTLS強制）経由の閉域接続へ移行してください。',
-  'sql/unencrypted-public-ip': '【背景・攻撃メカニズム】公開IPv4が有効なCloud SQLで `ssl_mode = "ENCRYPTED_ONLY"`（または `require_ssl = true`）が未設定の場合、平文でのDB認証情報・クエリ結果の盗聴や中間者攻撃（MITM）が成立します。【最新知見による根治策】`ssl_mode = "ENCRYPTED_ONLY"` でTLS 1.3/mTLSを強制し、不要な `ipv4_enabled` を `false` に設定してください。',
+  'gke/node-identity-exposure': '【背景・攻撃メカニズム】Workload Identity 未設定かつノードプールが既定Compute SAや `cloud-platform` スコープを持つ場合、コンテナ内の任意のPodからノードのメタデータサーバー経由でGCPプロジェクト全体のトークンを奪取可能です。【最新知見による根治策】クラスタで `workload_identity_config`、Shielded GKE Nodes（`enable_shielded_nodes = true`）、Dataplane V2（`datapath_provider = "ADVANCED_DATAPATH"`）、および Binary Authorization（`PROJECT_SINGLETON_POLICY_ENFORCE`）を有効化し、ノードプールには最小権限の専用SAを割り当ててください。',
+  'sql/public-authorized-network': '【背景・攻撃メカニズム】Cloud SQL の `authorized_networks` に `0.0.0.0/0` を設定すると、全世界のボットネットからDBポート（5432/3306）へ直接ブルートフォース攻撃・ゼロデイ攻撃・クレデンシャルスタッフィングが可能になります。【最新知見による根治策】`0.0.0.0/0` を即時削除し、Private Service Connect (PSC) または Private IP + Cloud SQL Auth Proxy（`cloudsql.iam_authentication = "on"` によるIAM認証 + mTLS強制）経由の閉域接続へ移行してください。',
+  'sql/unencrypted-public-ip': '【背景・攻撃メカニズム】公開IPv4が有効なCloud SQLで `ssl_mode` が暗号化必須になっていない場合、平文でのDB認証情報・クエリ結果の盗聴や中間者攻撃（MITM）が成立します。【最新知見による根治策】Cloud SQL 公式ベストプラクティスに従い `ssl_mode = "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"`（または `ENCRYPTED_ONLY`）および `cloudsql.iam_authentication = "on"` を強制し、不要な `ipv4_enabled` を `false` に設定してください。',
   'sql/missing-resilience-guardrails': '【背景・攻撃メカニズム】`deletion_protection = true` および自動バックアップ（Point-in-Time Recovery）が未設定の場合、Terraformの誤適用や侵害時の破壊工作（ランサムウェア・DB削除）により、基幹データが永久に消失（RPO=無限大）します。【最新知見による根治策】`deletion_protection = true` と `backup_configuration { enabled = true, point_in_time_recovery_enabled = true }` を必須ガードレールとしてIaCで固定してください。',
-  'vertex/public-workbench-exposure': '【背景・攻撃メカニズム】Vertex AI Workbench / Notebook に公開IPが付与されていると、Jupyter環境が外部スキャンに晒され、付属SAの権限を通じた学習データ・独自モデル重み・BigQuery/GCS資産の流出経路となります。【最新知見による根治策】`disable_public_ip = true` で閉域VPC内に隔離し、Identity-Aware Proxy (IAP) 経由のゼロトラストアクセスおよび最小権限SAを強制してください。',
+  'vertex/public-workbench-exposure': '【背景・攻撃メカニズム】Vertex AI Workbench / Notebook に公開IPが付与されていると、Jupyter環境が外部スキャンに晒され、付属SAの権限を通じた学習データ・独自モデル重み・BigQuery/GCS資産の流出経路となります。【最新知見による根治策】`disable_public_ip = true` で閉域VPC（デフォルトVPC不使用）に隔離し、VPC Service Controls・Cloud KMS CMEK・Model Armor と最小権限SAを組み合わせたゼロトラストAI基盤を構築してください。',
   'bigquery/public-dataset-exposure': '【背景・攻撃メカニズム】BigQuery データセットへの `allUsers` / `allAuthenticatedUsers` 付与は、全インターネットまたは任意のGoogleアカウント保有者に対してDWH内の顧客・財務・統計テーブル全件のクエリ実行とエクスポートを許します。【最新知見による根治策】公開プリンシパルを即時削除し、VPC Service Controls (VPC-SC) 境界と認可された組織内グループ・SAのみにアクセスを限定してください。',
   'finops/unbounded-serverless-scaling': '【背景・攻撃メカニズム】Cloud Run / Cloud Functions に正の `max_instance_count` 上限がない場合、L7フラッド攻撃や無限再帰バグ発生時に数千インスタンスへ無制限オートスケールし、数時間で数百万円規模のクラウド破産（Denial-of-Wallet）や下流DBのコネクション枯渇を引き起こします。【最新知見による根治策】ワークロードのキャパシティ設計に基づき明示的な `scaling { max_instance_count = N }` を設定し、予算アラートと併用してください。',
   'gov/data-residency-violation': '【背景・攻撃メカニズム】リソースが国外リージョンや広域マルチリージョン（`US` / `EU` 等）に配置されると、日本のデジタル庁ガバメントクラウド利用基準・ISMAP・経済安全保障および個人情報保護法第28条（越境移転規制）に抵触し、公共調達失格や外国法制によるデータ開示請求リスクが生じます。【最新知見による根治策】Organization Policy（`gcp.resourceLocations`）とTerraformで `asia-northeast1`（東京）および `asia-northeast2`（大阪）に厳格固定してください。',
@@ -135,6 +161,19 @@ const RULE_DEEP_RATIONALE_JA: Record<string, string> = {
   'aws/unpinned-github-oidc': '【背景・攻撃メカニズム】AWS IAM ロールの信頼ポリシーで `token.actions.githubusercontent.com` を許可しつつ `sub` クレーム（`repo:owner/name:...`）をピン留めしない場合、GitHub上の任意の第三者リポジトリから `AssumeRoleWithWebIdentity` を呼び出して当該AWSロールを乗っ取ることが可能です。【最新知見による根治策】`Condition.StringEquals`（または特定ブランチ限定 `StringLike`）で `"token.actions.githubusercontent.com:sub": "repo:owner/repo:ref:refs/heads/main"` を厳格固定してください。',
   'azure/public-storage-blob': '【背景・攻撃メカニズム】Azure Storage Account で `allow_nested_items_to_be_public = true` が有効な場合、配下のコンテナで匿名読み取りが誤設定された際にストレージアカウント全体の機密Blobが外部へ直接露出します。【最新知見による根治策】`allow_nested_items_to_be_public = false` でアカウントレベルの匿名アクセスを全面禁止し、Azure Private Endpoint または Microsoft Entra ID 認可を強制してください。',
   'azure/public-database-network': '【背景・攻撃メカニズム】Azure PostgreSQL / MySQL / SQL Server で `public_network_access_enabled = true` が有効な場合、パブリックインターネットからマネージドDBエンドポイントへの接続試行が可能になります。【最新知見による根治策】`public_network_access_enabled = false` に設定し、Azure VNet 統合または Private Link (Private Endpoint) 経由の閉域通信のみに限定してください。',
+  'iam/static-service-account-key': '【背景・攻撃メカニズム】`google_service_account_key` により発行された静的JSON秘密鍵は有効期限が長く、`terraform.tfstate` に平文格納され漏洩・使い回し侵害の主要因となります。【最新知見による根治策】静的鍵リソースを完全削除して IAM で即時失効させ、外部CI/CDには Workload Identity Federation（属性条件固定）、Google Cloud 内ワークロードにはアタッチ済み短命サービスアカウントを使用してください。',
+  'orgpolicy/guardrail-disabled': '【背景・攻撃メカニズム】`iam.disableServiceAccountKeyCreation` や `storage.publicAccessPrevention`、`sql.restrictPublicIp` 等の組織ポリシー制約を個別プロジェクトで無効化すると、統制ドリフトにより秘密鍵乱造やパブリックバケット作成が再び可能になります。【最新知見による根治策】組織・フォルダ階層から Terraform で `enforced = true` / `enforce = "TRUE"` を強制継承し、プロジェクト単位の例外緩和を禁止してください。',
+  'storage/public-access-guardrail-disabled': '【背景・攻撃メカニズム】`uniform_bucket_level_access = false` や `public_access_prevention = "inherited"` はオブジェクト単位のレガシーACLを許容し、単一設定ミスによる `allUsers` 公開・バケット全件漏洩を招きます。【最新知見による根治策】全バケットに `uniform_bucket_level_access = true` および `public_access_prevention = "enforced"` を強制し、IAM のみで境界統制してください。',
+  'vertex/public-ai-endpoint': '【背景・攻撃メカニズム】Vertex AI Endpoint や Vector Search Index Endpoint に公開エンドポイントを有効化すると、推論API・埋め込みベクトル空間が外部インターネットから直接到達可能になり、モデル抽出・悪用課金・RAGデータ露出の標的となります。【最新知見による根治策】`public_endpoint_enabled = false` でパブリック公開を遮断し、Private Service Connect (PSC) + VPC Service Controls + Model Armor 経由に限定してください。',
+  'vertex/model-armor-disabled': '【背景・攻撃メカニズム】Model Armor のプロンプトインジェクション／ジェイルブレイク検知や悪性URI・SDPフィルタが無効化されていると、LLM アプリケーションへの間接プロンプト注入・システムプロンプト窃取・機密PII出力を入口・出口で遮断できません。【最新知見による根治策】`google_model_armor_template` で `filter_enforcement = "ENABLED"` と `pi_and_jailbreak_filter_settings` / `malicious_uri_filter_settings` / `sdp_settings` を強制し、Security Command Center (SCC) と統合監査してください。',
+  'vpcsc/permissive-perimeter': '【背景・攻撃メカニズム】VPC Service Controls 境界で `restricted_services` が空配列、または Ingress ポリシーに `ANY_IDENTITY` + `access_level = "*"` が含まれている場合、境界内の正規資格情報を使った外部プロジェクトへのデータ持ち出し（GCSコピー・BigQueryエクスポート・Secret取得）を阻止できません。【最新知見による根治策】`aiplatform.googleapis.com`, `storage.googleapis.com`, `bigquery.googleapis.com`, `secretmanager.googleapis.com` を `restricted_services` に登録し、最小限のID・条件のみ許可してください。',
+  'supplychain/binary-authorization-disabled': '【背景・攻撃メカニズム】Binary Authorization が `ALWAYS_ALLOW` または `DISABLED` に設定されていると、CI/CD 署名や脆弱性評価（SLSA Attestation）を持たない改ざんイメージや第三者コンテナが GKE / Cloud Run 上でそのまま実行されます。【最新知見による根治策】`evaluation_mode = "REQUIRE_ATTESTATION"`（クラスタ側は `PROJECT_SINGLETON_POLICY_ENFORCE`）を設定し、署名済みダイジェスト（`@sha256:...`）イメージのみ本番デプロイを許可してください。',
+  'compute/open-firewall-ingress': '【背景・攻撃メカニズム】VPC ファイアウォールで `0.0.0.0/0` や `::/0` から SSH（22）・RDP（3389）・PostgreSQL/MySQL/Redis 等の管理／DBポートまたは全プロトコル通信を許可すると、自動ボットによる総当たり侵入・踏み台化が直ちに成立します。【最新知見による根治策】公開管理ポートルールを撤去し、保守接続は Identity-Aware Proxy（`35.235.240.0/20`）＋ OS Login、通信は Private CIDR に限定してください。',
+  'compute/exposed-vm-instance': '【背景・攻撃メカニズム】既定 Compute SA への `cloud-platform` スコープ付与、`serial-port-enable = true`、あるいは Shielded VM 整合性監視の無効化は、メタデータサーバー経由の権限奪取・永続化・ルートキット侵入リスクを高めます。【最新知見による根治策】最小権限の専用SA＋限定スコープを割り当て、`enable_secure_boot` / `enable_vtpm` / `enable_integrity_monitoring` を有効化し、シリアルポートを無効化してください。',
+  'kms/missing-key-rotation': '【背景・攻撃メカニズム】対称暗号鍵に自動ローテーション周期（推奨 90日 = `7776000s` 以下）がない場合、長期鍵の露出影響範囲が時間とともに拡大し、Security Command Center (`KMS_KEY_NOT_ROTATED`) および ISMAP / CIS 監査で不適合となります。【最新知見による根治策】`rotation_period = "7776000s"` を設定し、鍵の定期更新と新バージョンの継続監査を自動化してください。',
+  'run/plaintext-secret-env': '【背景・攻撃メカニズム】Cloud Run / Functions の `env { value = "..." }` にシークレットを直書きすると、Terraform State・リビジョン履歴・GCPコンソール権限者へ平文資格情報が露出し、ローテーションや失効追跡も不能になります。【最新知見による根治策】`value_source { secret_key_ref { secret = ... version = "..." } }` を用いて Secret Manager から実行時に動的マウントし、ランタイムSAへ最小権限を付与してください。',
+  'logging/unlocked-audit-bucket': '【背景・攻撃メカニズム】監査ログバケットで `locked = false` のまま運用すると、特権侵害後の攻撃者が保持日数を短縮・バケット削除してフォレンジック証拠を隠滅できます。【最新知見による根治策】`locked = true` により WORM 不変性を強制してください（※ロック適用は不可逆のため保持日数・リージョン確定後に適用）。',
+  'network/missing-cloud-armor-waf': '【背景・攻撃メカニズム】外部 Load Balancer の Backend Service に Cloud Armor WAF（`security_policy`）または IAP が未接続の場合、L7 DDoS・ボットスクレイピング・SQLi/XSS 等のアプリケーション攻撃がそのままオリジンへ到達します。【最新知見による根治策】事前構成済み WAF ルールおよびレート制限を含む `google_compute_security_policy` を関連付け、SCC でトラフィックスパイクを監視してください。',
 };
 
 const RULE_DEEP_RATIONALE_EN: Record<string, string> = {
@@ -147,11 +186,11 @@ const RULE_DEEP_RATIONALE_EN: Record<string, string> = {
   'iam/default-service-account': '[Root-Cause & Attack Mechanics] Default Compute Engine, App Engine, and Cloud Build service accounts often inherit broad `roles/editor` project permissions; a single SSRF or container escape lets an attacker harvest tokens from `169.254.169.254` and compromise the entire GCP project. [2026 Best-Practice Prescription] Provision a dedicated, workload-specific service account with minimal resource-scoped IAM bindings.',
   'iam/privilege-escalation': '[Root-Cause & Attack Mechanics] Project-wide grants of `roles/iam.serviceAccountUser`, `serviceAccountTokenCreator`, `iam.securityAdmin`, or `resourcemanager.projectIamAdmin` allow an identity to impersonate (`actAs` / mint tokens for) higher-privileged service accounts, creating a direct privilege-escalation path. [2026 Best-Practice Prescription] Eliminate project-level impersonation bindings and scope `google_service_account_iam_member` strictly to a single non-privileged target runtime service account.',
   'wif/unpinned-provider': '[Root-Cause & Attack Mechanics] Without a restrictive `attribute_condition` on a Workload Identity Pool Provider, OIDC JWTs minted from any untrusted GitHub repository or fork on the same IdP can authenticate into production GCP roles. [2026 Best-Practice Prescription] Pin `attribute_condition` to the exact repository owner/name and protected branch ref (`assertion.repository == \'owner/repo\'`).',
-  'gke/node-identity-exposure': '[Root-Cause & Attack Mechanics] Running GKE node pools with the default Compute service account or `cloud-platform` OAuth scope without Workload Identity lets any compromised Pod query the node metadata server and steal node-level GCP credentials. [2026 Best-Practice Prescription] Enable `workload_identity_config` on the cluster for Pod-level IAM isolation and attach a dedicated least-privilege SA to every node pool.',
-  'sql/public-authorized-network': '[Root-Cause & Attack Mechanics] Authorizing `0.0.0.0/0` on Cloud SQL exposes database ports directly to internet-wide brute-force, credential stuffing, and protocol exploitation. [2026 Best-Practice Prescription] Remove `0.0.0.0/0` immediately and connect exclusively via Private Service Connect (PSC), private VPC peering, or Cloud SQL Auth Proxy with IAM authentication.',
-  'sql/unencrypted-public-ip': '[Root-Cause & Attack Mechanics] Exposing a Cloud SQL public IPv4 endpoint without `ssl_mode = "ENCRYPTED_ONLY"` (or `require_ssl = true`) permits cleartext database connections vulnerable to credential interception and MITM attacks. [2026 Best-Practice Prescription] Enforce `ssl_mode = "ENCRYPTED_ONLY"` and disable public IPv4 (`ipv4_enabled = false`) wherever private routing is available.',
+  'gke/node-identity-exposure': '[Root-Cause & Attack Mechanics] Running GKE node pools with the default Compute service account or `cloud-platform` OAuth scope without Workload Identity lets any compromised Pod query the node metadata server and steal node-level GCP credentials. [2026 Best-Practice Prescription] Enable `workload_identity_config`, Shielded GKE Nodes, Dataplane V2 (`ADVANCED_DATAPATH`), and Binary Authorization, and attach a dedicated least-privilege SA to every node pool.',
+  'sql/public-authorized-network': '[Root-Cause & Attack Mechanics] Authorizing `0.0.0.0/0` on Cloud SQL exposes database ports directly to internet-wide brute-force, credential stuffing, and protocol exploitation. [2026 Best-Practice Prescription] Remove `0.0.0.0/0` immediately and connect exclusively via Private Service Connect (PSC) or Private IP + Cloud SQL Auth Proxy with `cloudsql.iam_authentication = "on"`.',
+  'sql/unencrypted-public-ip': '[Root-Cause & Attack Mechanics] Exposing a Cloud SQL endpoint without enforced TLS/client verification permits cleartext interception and MITM attacks. [2026 Best-Practice Prescription] Enforce `ssl_mode = "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"` (or `ENCRYPTED_ONLY`) with `cloudsql.iam_authentication = "on"`, and set `ipv4_enabled = false` wherever private connectivity is available.',
   'sql/missing-resilience-guardrails': '[Root-Cause & Attack Mechanics] Omitting `deletion_protection = true` and automated point-in-time backups leaves production databases vulnerable to accidental Terraform destruction or ransomware wipe with unrecoverable data loss (infinite RPO). [2026 Best-Practice Prescription] Enforce `deletion_protection = true` and `backup_configuration { enabled = true, point_in_time_recovery_enabled = true }` in IaC.',
-  'vertex/public-workbench-exposure': '[Root-Cause & Attack Mechanics] Vertex AI Workbench / Notebook instances with public IPs expose interactive compute environments that hold privileged service account credentials and direct access to proprietary training datasets and model weights. [2026 Best-Practice Prescription] Set `disable_public_ip = true`, isolate instances inside a private VPC subnet, and gate access through Identity-Aware Proxy (IAP).',
+  'vertex/public-workbench-exposure': '[Root-Cause & Attack Mechanics] Vertex AI Workbench / Notebook instances with public IPs expose interactive compute environments that hold privileged service account credentials and direct access to proprietary training datasets and model weights. [2026 Best-Practice Prescription] Set `disable_public_ip = true` inside a custom private VPC inside VPC Service Controls, enable Cloud KMS CMEK, enforce Model Armor, and attach a least-privilege service account.',
   'bigquery/public-dataset-exposure': '[Root-Cause & Attack Mechanics] Binding `allUsers` or `allAuthenticatedUsers` on a BigQuery dataset allows anyone on the internet to query and exfiltrate analytical, financial, or PII tables. [2026 Best-Practice Prescription] Revoke public principals immediately, enforce VPC Service Controls (VPC-SC) perimeters, and grant dataset access only to explicit organizational principals.',
   'finops/unbounded-serverless-scaling': '[Root-Cause & Attack Mechanics] Serverless workloads (Cloud Run / Cloud Functions) without a positive `max_instance_count` ceiling can scale to thousands of instances during traffic floods or retry storms, causing catastrophic Denial-of-Wallet billing spikes and exhausting downstream database connections. [2026 Best-Practice Prescription] Define an explicit `scaling { max_instance_count = N }` upper bound aligned with downstream capacity and FinOps budget guardrails.',
   'gov/data-residency-violation': '[Root-Cause & Attack Mechanics] Deploying storage or database resources in foreign or multi-regional locations violates sovereign Government Cloud mandates, ISMAP, and cross-border data transfer regulations (APPI Art.28 / GDPR), exposing data to extraterritorial legal jurisdiction. [2026 Best-Practice Prescription] Pin resource `location` / `region` to approved domestic regions (`asia-northeast1` Tokyo or `asia-northeast2` Osaka) and enforce `gcp.resourceLocations` via Organization Policy.',
@@ -169,6 +208,19 @@ const RULE_DEEP_RATIONALE_EN: Record<string, string> = {
   'aws/unpinned-github-oidc': '[Root-Cause & Attack Mechanics] Trusting `token.actions.githubusercontent.com` in `assume_role_policy` without constraining `token.actions.githubusercontent.com:sub` allows any third-party GitHub repository to call `AssumeRoleWithWebIdentity` and hijack the AWS IAM role. [2026 Best-Practice Prescription] Pin `token.actions.githubusercontent.com:sub` to the exact repository and branch (`repo:owner/name:ref:refs/heads/main`).',
   'azure/public-storage-blob': '[Root-Cause & Attack Mechanics] Enabling `allow_nested_items_to_be_public = true` on an Azure Storage Account permits anonymous public read access to blob containers, risking mass PII and backup leakage. [2026 Best-Practice Prescription] Set `allow_nested_items_to_be_public = false` at the storage account level and enforce Microsoft Entra ID authorization with Azure Private Endpoint.',
   'azure/public-database-network': '[Root-Cause & Attack Mechanics] Enabling `public_network_access_enabled = true` on Azure PostgreSQL, MySQL, or SQL Server exposes the managed database endpoint to external network reachability. [2026 Best-Practice Prescription] Set `public_network_access_enabled = false` and route all database traffic through Azure VNet integration or Private Link.',
+  'iam/static-service-account-key': '[Root-Cause & Attack Mechanics] Provisioning `google_service_account_key` writes long-lived private key material directly into Terraform state, creating high-impact credential leakage and lateral-movement risk. [2026 Best-Practice Prescription] Delete the key resource, revoke exported keys in IAM, enforce Organization Policy `iam.disableServiceAccountKeyCreation`, and authenticate via pinned Workload Identity Federation.',
+  'orgpolicy/guardrail-disabled': '[Root-Cause & Attack Mechanics] Disabling foundational Organization Policy guardrails (`iam.disableServiceAccountKeyCreation`, `storage.publicAccessPrevention`, `sql.restrictPublicIp`, `compute.skipDefaultNetworkCreation`) re-opens static key sprawl and public cloud data exposure. [2026 Best-Practice Prescription] Set `enforced = true` / `enforce = "TRUE"` at the Organization/Folder hierarchy in Terraform.',
+  'storage/public-access-guardrail-disabled': '[Root-Cause & Attack Mechanics] Setting `uniform_bucket_level_access = false` or `public_access_prevention = "inherited"` permits legacy object ACL overrides and accidental internet exposure. [2026 Best-Practice Prescription] Enforce `uniform_bucket_level_access = true` and `public_access_prevention = "enforced"` on every bucket.',
+  'vertex/public-ai-endpoint': '[Root-Cause & Attack Mechanics] Enabling `public_endpoint_enabled = true` on Vertex AI Endpoints or Vector Search Index Endpoints exposes proprietary models, RAG embeddings, and billing quotas directly to internet attackers. [2026 Best-Practice Prescription] Set `public_endpoint_enabled = false` and front traffic via Private Service Connect inside VPC Service Controls.',
+  'vertex/model-armor-disabled': '[Root-Cause & Attack Mechanics] Disabling Model Armor filters or omitting `pi_and_jailbreak_filter_settings` leaves Gemini/Vertex AI prompts and responses unprotected against indirect prompt injection, malicious URIs, and PII exfiltration. [2026 Best-Practice Prescription] Enable `filter_enforcement = "ENABLED"` on PI/jailbreak, malicious URI, and SDP settings and integrate alerts with Security Command Center.',
+  'vpcsc/permissive-perimeter': '[Root-Cause & Attack Mechanics] Leaving `restricted_services = []` or allowing `ANY_IDENTITY` with `access_level = "*"` inside a VPC Service Controls perimeter allows compromised identities to exfiltrate data across project boundaries. [2026 Best-Practice Prescription] Protect `aiplatform.googleapis.com`, `storage.googleapis.com`, `bigquery.googleapis.com`, and `secretmanager.googleapis.com` with strict ingress/egress allowlists.',
+  'supplychain/binary-authorization-disabled': '[Root-Cause & Attack Mechanics] Setting Binary Authorization to `ALWAYS_ALLOW` or `DISABLED` allows unsigned, unverified container images to deploy onto GKE or Cloud Run. [2026 Best-Practice Prescription] Enforce `REQUIRE_ATTESTATION` (`PROJECT_SINGLETON_POLICY_ENFORCE` on GKE) requiring cryptographic CI/CD attestations and immutable SHA-256 digests.',
+  'compute/open-firewall-ingress': '[Root-Cause & Attack Mechanics] Exposing SSH (`22`), RDP (`3389`), database ports (`5432`, `3306`, `6379`), or `protocol = "all"` to `0.0.0.0/0` or `::/0` invites immediate automated brute-force, lateral movement, and service compromise across the VPC. [2026 Best-Practice Prescription] Remove broad public CIDRs, route administrative access exclusively through Identity-Aware Proxy (`35.235.240.0/20`) + OS Login, and enable firewall rule logging.',
+  'compute/exposed-vm-instance': '[Root-Cause & Attack Mechanics] Attaching the default Compute SA with `cloud-platform` scope, enabling interactive serial ports, or disabling Shielded VM controls amplifies blast radius from metadata credential theft and rootkit persistence. [2026 Best-Practice Prescription] Attach a dedicated least-privilege service account, disable `serial-port-enable`, and keep Shielded VM Secure Boot, vTPM, and integrity monitoring enabled.',
+  'kms/missing-key-rotation': '[Root-Cause & Attack Mechanics] Symmetric `ENCRYPT_DECRYPT` Cloud KMS keys lacking automated rotation (`rotation_period <= 7776000s`) widen cryptographic key-compromise exposure and trigger SCC `KMS_KEY_NOT_ROTATED` / CIS compliance failures. [2026 Best-Practice Prescription] Configure `rotation_period = "7776000s"` (90 days or shorter) in Terraform.',
+  'run/plaintext-secret-env': '[Root-Cause & Attack Mechanics] Embedding literal secret values inside Cloud Run / Functions `env` blocks exposes credentials in Terraform state, revision history, and deployment consoles (SCC Secrets in environment variables). [2026 Best-Practice Prescription] Reference Secret Manager via `value_source { secret_key_ref { ... } }` with dedicated runtime IAM least privilege.',
+  'logging/unlocked-audit-bucket': '[Root-Cause & Attack Mechanics] Leaving `locked = false` on audit log buckets enables compromised privileged accounts to shorten retention or delete forensic trails (`logging.buckets.update`). [2026 Best-Practice Prescription] Set `locked = true` for WORM log immutability after verifying retention period and domestic region.',
+  'network/missing-cloud-armor-waf': '[Root-Cause & Attack Mechanics] Exposing an External Load Balancer Backend Service without Cloud Armor WAF (`security_policy`) or IAP leaves application origins directly exposed to L7 DDoS, bot floods, and OWASP Top 10 exploits. [2026 Best-Practice Prescription] Attach a `google_compute_security_policy` with adaptive WAF and rate-limiting rules (plus IAP for internal portals).',
 };
 
 function localizeLimitationJa(text: string): string {
@@ -206,6 +258,9 @@ function localizePathJa(text: string): string {
     .replace(/Cloud SQL databases in /g, 'Cloud SQLデータベース: ')
     .replace(/Cloud SQL database in /g, 'Cloud SQLデータベース: ')
     .replace(/Cloud SQL instance /g, 'Cloud SQLインスタンス ')
+    .replace(/Vertex AI endpoint /g, 'Vertex AIエンドポイント ')
+    .replace(/VPC network perimeter/g, 'VPCネットワーク境界')
+    .replace(/Exported static service account key/g, 'Terraform出力の静的SA秘密鍵')
     .replace(/Project administration in /g, 'プロジェクト管理権限: ')
     .replace(/Project resources in /g, 'プロジェクトリソース: ');
 }
@@ -243,6 +298,19 @@ const REMEDIATION_JA: Record<string, string> = {
   'Constrain token.actions.githubusercontent.com:sub in assume_role_policy to a specific trusted repository (repo:owner/name:ref:refs/heads/main).': '`assume_role_policy` の条件句で `token.actions.githubusercontent.com:sub` を信頼する特定リポジトリ（`repo:owner/name:ref:refs/heads/main`）に固定してください。',
   'Set allow_nested_items_to_be_public = false (and allow_blob_public_access = false) on azurerm_storage_account.': '`azurerm_storage_account` で `allow_nested_items_to_be_public = false` を設定し、匿名パブリックアクセスを遮断してください。',
   'Set public_network_access_enabled = false on Azure Database servers and route traffic through Azure Private Endpoint.': 'Azure Database サーバーで `public_network_access_enabled = false` を設定し、Azure Private Endpoint 経由の閉域通信に限定してください。',
+  'Remove google_service_account_key from Terraform state, revoke the exported key in IAM, migrate workloads to Workload Identity Federation, and enforce constraints/iam.disableServiceAccountKeyCreation.': 'Terraform から `google_service_account_key` を削除して IAM 側で即時失効し、Workload Identity Federation への移行と Organization Policy `iam.disableServiceAccountKeyCreation` を強制してください。',
+  'Enforce the Organization Policy guardrail (enforced = true / enforce = "TRUE") to block key creation, public storage ACLs, public Cloud SQL IPs, or default VPC networks.': 'Organization Policy ガードレール（`enforced = true` / `enforce = "TRUE"`）を有効化し、静的鍵作成・公開バケット・公開SQL・既定VPCの逸脱を組織レベルでブロックしてください。',
+  'Enable uniform_bucket_level_access = true and public_access_prevention = "enforced" on Cloud Storage buckets.': 'Cloud Storage バケットで `uniform_bucket_level_access = true` および `public_access_prevention = "enforced"` を有効化してください。',
+  'Set public_endpoint_enabled = false on Vertex AI endpoints and route inference/vector traffic privately via Private Service Connect inside VPC Service Controls.': 'Vertex AI エンドポイントで `public_endpoint_enabled = false` を設定し、VPC Service Controls 境界内の Private Service Connect 経由で閉域アクセスしてください。',
+  'Set filter_enforcement = "ENABLED" on Model Armor prompt injection/jailbreak, malicious URI, and SDP inspection filters.': 'Model Armor テンプレートでプロンプト注入・悪性URI・SDPフィルタの `filter_enforcement = "ENABLED"` を強制してください。',
+  'Specify restricted_services (aiplatform, storage, bigquery, secretmanager) and remove ANY_IDENTITY wildcard ingress rules from the VPC Service Controls perimeter.': 'VPC Service Controls 境界の `restricted_services` に Vertex AI / Storage / BigQuery / Secret Manager を指定し、`ANY_IDENTITY` + `"*"` のバイパス定義を削除してください。',
+  'Require cryptographic container image attestations in Binary Authorization (REQUIRE_ATTESTATION / PROJECT_SINGLETON_POLICY_ENFORCE) instead of ALWAYS_ALLOW or DISABLED.': 'Binary Authorization を `ALWAYS_ALLOW` / `DISABLED` から変更し、CI/CD 署名検証必須（`REQUIRE_ATTESTATION` / `PROJECT_SINGLETON_POLICY_ENFORCE`）を強制してください。',
+  'Remove 0.0.0.0/0 and ::/0 from ingress firewall rules exposing management/DB ports or protocol "all"; restrict source_ranges to IAP (35.235.240.0/20) or private VPC CIDRs.': '管理・DBポートまたは全プロトコルを公開するファイアウォールから `0.0.0.0/0` / `::/0` を削除し、IAP (`35.235.240.0/20`) または閉域 CIDR に制限してください。',
+  'Attach a dedicated least-privilege service account, disable serial-port-enable, and keep Shielded VM integrity controls (enable_secure_boot, enable_vtpm, enable_integrity_monitoring) enabled.': 'Compute VM に最小権限の専用サービスアカウントを割り当て、`serial-port-enable` の無効化および Shielded VM 制御の有効化を維持してください。',
+  'Set rotation_period = "7776000s" (90 days or shorter) on ENCRYPT_DECRYPT Cloud KMS crypto keys.': 'Cloud KMS 対称暗号鍵に 90日以内（`rotation_period = "7776000s"`）の自動ローテーションを設定してください。',
+  'Replace literal secret env { value = "..." } definitions with Secret Manager references via value_source { secret_key_ref { ... } }.': 'Cloud Run / Functions の平文シークレット環境変数（`value = "..."`）を廃止し、`value_source { secret_key_ref { ... } }` 経由で Secret Manager を参照してください。',
+  'Set locked = true on Cloud Logging audit log buckets (note: locking a bucket permanently prevents deleting the bucket or shortening retention).': 'Cloud Logging 監査ログバケットで `locked = true` を設定し、WORM 改ざん防止を強制してください（※ロックは不可逆操作です）。',
+  'Attach a Cloud Armor WAF security_policy (and IAP where applicable) to externally facing google_compute_backend_service resources.': '外部公開 Backend Service に Cloud Armor WAF（`security_policy`）および必要に応じた IAP を接続してください。',
 };
 
 function localizeRemediationJa(text: string): string {
@@ -292,10 +360,10 @@ export function formatTable(graph: GraphResult, prover?: DualProverVerdict, reme
 }
 
 function controlDomain(ruleId: string): string {
-  if (ruleId.startsWith('firebase/') || ruleId.startsWith('bigquery/') || ruleId.startsWith('data/') || ruleId.startsWith('gov/') || ruleId === 'aws/public-s3-bucket' || ruleId === 'azure/public-storage-blob') return 'Firebase & Data Perimeter';
-  if (ruleId.startsWith('iam/') || ruleId.startsWith('wif/') || ruleId.startsWith('cicd/') || ruleId === 'aws/unpinned-github-oidc') return 'Identity & Workload Federation';
-  if (ruleId.startsWith('gke/') || ruleId === 'sql/public-authorized-network' || ruleId === 'sql/unencrypted-public-ip' || ruleId.startsWith('gcp/') || ruleId === 'aws/public-rds-instance' || ruleId === 'azure/public-database-network') return 'Cloud Workload & Database Hardening';
-  if (ruleId.startsWith('vertex/') || ruleId.startsWith('audit/') || ruleId.startsWith('scc/')) return 'AI / Vertex & Runtime Threat Governance';
+  if (ruleId.startsWith('firebase/') || ruleId.startsWith('bigquery/') || ruleId.startsWith('data/') || ruleId.startsWith('gov/') || ruleId.startsWith('storage/') || ruleId.startsWith('vpcsc/') || ruleId.startsWith('kms/') || ruleId === 'aws/public-s3-bucket' || ruleId === 'azure/public-storage-blob') return 'Firebase & Data Perimeter';
+  if (ruleId.startsWith('iam/') || ruleId.startsWith('wif/') || ruleId.startsWith('cicd/') || ruleId.startsWith('orgpolicy/') || ruleId === 'aws/unpinned-github-oidc') return 'Identity & Workload Federation';
+  if (ruleId.startsWith('gke/') || ruleId.startsWith('compute/') || ruleId.startsWith('network/') || ruleId.startsWith('run/') || ruleId === 'sql/public-authorized-network' || ruleId === 'sql/unencrypted-public-ip' || ruleId.startsWith('gcp/') || ruleId.startsWith('supplychain/') || ruleId === 'aws/public-rds-instance' || ruleId === 'azure/public-database-network') return 'Cloud Workload & Database Hardening';
+  if (ruleId.startsWith('vertex/') || ruleId.startsWith('audit/') || ruleId.startsWith('scc/') || ruleId.startsWith('logging/')) return 'AI / Vertex & Runtime Threat Governance';
   if (ruleId.startsWith('finops/') || ruleId === 'sql/missing-resilience-guardrails' || ruleId.startsWith('sre/')) return 'FinOps Cost Guardrails & Resilience';
   return 'Scan Completeness & Input Safety';
 }
@@ -401,11 +469,11 @@ const COMPLIANCE_MAP: Record<string, ComplianceMapping> = {
     smeEn: 'IPA Ransomware Resilience (Automated Backup & Deletion Lock)',
   },
   'vertex/public-workbench-exposure': {
-    enterprise: 'SOC2 CC6.6 / ISO27001 A.8.20 / NIST AI RMF Manage-2',
-    municipalJa: '総務省・デジタル庁 生成AI利活用ガイドライン(閉域AI環境)',
-    municipalEn: 'Digital Agency GenAI Governance (Private AI Runtime)',
-    smeJa: '経産省 AI事業者ガイドライン(AI開発環境の情報漏洩防止)',
-    smeEn: 'METI AI Governance Guideline (AI Runtime Protection)',
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.20 / ISO42001 A.6 / NIST AI RMF Manage-2',
+    municipalJa: '総務省・デジタル庁 生成AI利活用ガイドライン(閉域AI環境・GCAS) / ISMAP',
+    municipalEn: 'Digital Agency GenAI Governance (Private AI Runtime) / ISMAP',
+    smeJa: '経産省 AI事業者ガイドライン・サプライチェーン評価(AI環境の情報漏洩防止)',
+    smeEn: 'METI AI & Supply-Chain Governance Guideline (AI Runtime Protection)',
   },
   'bigquery/public-dataset-exposure': {
     enterprise: 'SOC2 CC6.1 / ISO27001 A.8.3 / NIST PR.DS-01',
@@ -485,11 +553,102 @@ const COMPLIANCE_MAP: Record<string, ComplianceMapping> = {
     smeEn: 'APPI Art.23 (Azure Blob Public Access Prevention)',
   },
   'azure/public-database-network': {
-    enterprise: 'SOC2 CC6.6 / ISO27001 A.8.20 / NIST PR.IR-01 (Azure Private Link)',
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.20 / NIST CSF 2.0 PR.IR-01 (Azure Private Link)',
     municipalJa: '総務省 三層の対策・ガバメントクラウド(Azure) DB閉域網接続 / ISMAP 13.1',
     municipalEn: 'MIC Three-Tier DB Isolation (Azure Private Endpoint) / ISMAP 13.1',
     smeJa: '個人情報保護法第23条(データベースのインターネット直結遮断)',
     smeEn: 'APPI Art.23 (Azure Database Public Network Isolation)',
+  },
+  'iam/static-service-account-key': {
+    enterprise: 'SOC2 CC6.1 / ISO27001:2022 A.5.17 / NIST CSF 2.0 PR.AA-01 (Keyless WIF)',
+    municipalJa: 'デジタル庁ガバメントクラウド 静的秘密鍵禁止・WIF移行 / ISMAP 9.4',
+    municipalEn: 'Digital Agency GovCloud Keyless WIF Mandate / ISMAP 9.4',
+    smeJa: '経産省サプライチェーン評価(固定秘密鍵の排除・漏洩防止)',
+    smeEn: 'METI Supply-Chain Security (Static Key Elimination)',
+  },
+  'orgpolicy/guardrail-disabled': {
+    enterprise: 'SOC2 CC5.2 / ISO27001:2022 A.8.9 / NIST CSF 2.0 GV.OC-03 (Org Policy)',
+    municipalJa: 'デジタル庁ガバメントクラウド 組織ポリシー強制ガードレール / ISMAP 6.2',
+    municipalEn: 'Digital Agency GovCloud Organization Policy Guardrails / ISMAP 6.2',
+    smeJa: 'IPA 情報セキュリティ5か条・組織一括ガードレール統制',
+    smeEn: 'IPA Security Baseline (Centralized Cloud Guardrails)',
+  },
+  'storage/public-access-guardrail-disabled': {
+    enterprise: 'SOC2 CC6.1 / ISO27001:2022 A.8.3 / NIST CSF 2.0 PR.DS-01 (UBLA & PAP)',
+    municipalJa: '総務省ガイドライン・デジタル庁 GCAS バケット公開防止強制 / ISMAP 9.4',
+    municipalEn: 'Digital Agency GovCloud Storage Public Access Prevention / ISMAP 9.4',
+    smeJa: '個人情報保護法第23条(誤設定による公開データ流出の恒久遮断)',
+    smeEn: 'APPI Art.23 (Uniform Bucket-Level & Public Access Prevention)',
+  },
+  'vertex/public-ai-endpoint': {
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.20 / ISO42001 A.6 / NIST AI RMF Manage-2',
+    municipalJa: '総務省・デジタル庁 生成AIガイドライン(閉域推論基盤・PSC接続) / ISMAP',
+    municipalEn: 'Digital Agency GenAI Governance (Private AI Endpoints / PSC) / ISMAP',
+    smeJa: '経産省 AI事業者ガイドライン(AI推論API・RAG資産の非公開保護)',
+    smeEn: 'METI AI Governance Guideline (Private Inference Perimeter)',
+  },
+  'vertex/model-armor-disabled': {
+    enterprise: 'SOC2 CC6.8 / ISO42001:2023 A.9 / NIST AI 600-1 & AI RMF Measure-2 (Model Armor)',
+    municipalJa: 'デジタル庁・総務省 生成AI利用におけるプロンプト注入・情報漏洩対策',
+    municipalEn: 'Digital Agency GenAI Prompt-Injection & Data-Leakage Screening',
+    smeJa: '経産省 AI事業者ガイドライン(AI入出力フィルタリングと機密保護)',
+    smeEn: 'METI AI Governance Guideline (Prompt & PII Screening Controls)',
+  },
+  'vpcsc/permissive-perimeter': {
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.22 / NIST CSF 2.0 PR.DS-01 (VPC Service Controls)',
+    municipalJa: '総務省 三層の対策・β\'モデル データ持ち出し境界統制 (VPC-SC) / ISMAP 13.1',
+    municipalEn: 'MIC Three-Tier / GovCloud Data Exfiltration Perimeter (VPC-SC) / ISMAP 13.1',
+    smeJa: '個人情報保護法第23条・経産省評価(API経由のデータ持ち出し遮断)',
+    smeEn: 'APPI Art.23 & METI (Cloud Service Perimeter Egress Guard)',
+  },
+  'supplychain/binary-authorization-disabled': {
+    enterprise: 'SOC2 CC8.1 / ISO27001:2022 A.8.25 / NIST SSDF PW.4 (Binary Authorization)',
+    municipalJa: 'デジタル庁ガバメントクラウド・ISMAP 14.2 署名済みコンテナ実行強制',
+    municipalEn: 'Digital Agency GovCloud & ISMAP 14.2 Signed Container Attestation',
+    smeJa: '経産省サプライチェーン評価(改ざん・未検証コンテナ実行の防止)',
+    smeEn: 'METI Supply-Chain Security (Binary Authorization Attestation)',
+  },
+  'compute/open-firewall-ingress': {
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.20 / CIS GCP 3.6-3.7 (Firewall Ingress)',
+    municipalJa: '総務省 三層の対策・ISMAP 13.1 インターネット接続口・保守ポート遮断',
+    municipalEn: 'MIC Three-Tier Isolation / ISMAP 13.1 Firewall Perimeter Control',
+    smeJa: 'IPA サイバーセキュリティ5か条(不要ポート公開遮断・ランサムウェア侵入防止)',
+    smeEn: 'IPA SME Security Baseline (Close Exposed SSH/RDP/DB Ports)',
+  },
+  'compute/exposed-vm-instance': {
+    enterprise: 'SOC2 CC6.3 / ISO27001:2022 A.8.9 / CIS GCP 4.1-4.9 (Shielded VM & Least Privilege)',
+    municipalJa: 'デジタル庁ガバメントクラウド 仮想マシン完全性・最小権限SA統制 / ISMAP 9.2',
+    municipalEn: 'Digital Agency GovCloud Compute Integrity & Least Privilege / ISMAP 9.2',
+    smeJa: '経産省サプライチェーン評価(サーバー権限分離・初期アカウント乱用防止)',
+    smeEn: 'METI Supply-Chain Security (VM Service Account & Integrity Hardening)',
+  },
+  'kms/missing-key-rotation': {
+    enterprise: 'SOC2 CC6.7 / ISO27001:2022 A.8.24 / CIS GCP 1.10 (KMS 90-Day Key Rotation)',
+    municipalJa: 'ISMAP 10.1.2 暗号鍵ライフサイクル・定期ローテーション統制 (90日以内)',
+    municipalEn: 'ISMAP 10.1.2 Cryptographic Key Rotation (<= 90 Days)',
+    smeJa: '個人情報保護法第23条(暗号鍵の適切な更新・管理措置)',
+    smeEn: 'APPI Art.23 (Automated Cryptographic Key Rotation)',
+  },
+  'run/plaintext-secret-env': {
+    enterprise: 'SOC2 CC6.1 / ISO27001:2022 A.5.17 / CWE-798 (Secret Manager Reference)',
+    municipalJa: 'デジタル庁ガバメントクラウド・ISMAP 9.4 シークレット平文記述禁止・KMS保護',
+    municipalEn: 'Digital Agency GovCloud & ISMAP 9.4 Secret Manager Integration',
+    smeJa: '経産省サプライチェーン評価(APIキー・パスワードの平文管理禁止)',
+    smeEn: 'METI Supply-Chain Security (Eliminate Plaintext Env Secrets)',
+  },
+  'logging/unlocked-audit-bucket': {
+    enterprise: 'SOC2 CC7.2 / ISO27001:2022 A.8.15 / CIS GCP 2.3 (Locked Audit Log Bucket)',
+    municipalJa: '総務省ガイドライン・ISMAP 12.4 監査証跡の不変性保全 (WORMロック)',
+    municipalEn: 'MIC Guideline & ISMAP 12.4 Immutable Audit Log Retention (WORM)',
+    smeJa: '経産省サプライチェーン評価(インシデント証跡の改ざん防止)',
+    smeEn: 'METI Supply-Chain Security (Immutable Audit Trail)',
+  },
+  'network/missing-cloud-armor-waf': {
+    enterprise: 'SOC2 CC6.6 / ISO27001:2022 A.8.20 / NIST CSF 2.0 PR.IR-01 (Cloud Armor WAF)',
+    municipalJa: '総務省ガイドライン・デジタル庁GCAS 公開Web基盤のWAF防御必須化 / ISMAP 13.1',
+    municipalEn: 'MIC / Digital Agency GovCloud Public Web WAF & DDoS Defense / ISMAP 13.1',
+    smeJa: 'IPA Webセキュリティ指針(外部API・ECサイトへのWAF/DDoS保護)',
+    smeEn: 'IPA Web Hardening Standard (WAF & Rate-Limit Defense)',
   },
 };
 
@@ -756,14 +915,7 @@ export function computeConsultingWbs(params: {
   return { items, totalHours, totalJpy, totalUsd };
 }
 
-export function formatBlueprint(
-  graph: GraphResult,
-  prover?: DualProverVerdict,
-  remediations: Remediation[] = [],
-  lang: ReportLanguage = 'en',
-  audience: ConsultingAudience = 'enterprise',
-  options: BlueprintFormatOptions = {},
-): string {
+function computeConsultingMetrics(graph: GraphResult) {
   const counts: Record<Severity, number> = { blocker: 0, high: 0, medium: 0, low: 0, info: 0 };
   const pillarPenalties = new Map<string, number>(PILLARS.map(pillar => [pillar, 0]));
   const locusPenalties = new Map<string, { domain: string; penalty: number }>();
@@ -796,6 +948,277 @@ export function formatBlueprint(
   const rawAverage = Math.round(pillarScores.reduce((sum, item) => sum + item.score, 0) / PILLARS.length);
   const overallScore = incomplete || unscoped ? 0 : rawAverage;
   const grade = unscoped ? 'UNSCOPED' : scoreGrade(overallScore, incomplete);
+  return { counts, distinctRuleIds, incomplete, unscoped, pillarScores, overallScore, grade };
+}
+
+function sanitizeMermaidLabel(raw: string): string {
+  return displayText(raw)
+    .replace(/["`<>]/g, "'")
+    .replace(/\|/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 56);
+}
+
+function buildMermaidTopologyLines(graph: GraphResult, lang: ReportLanguage): string[] {
+  const isJa = lang === 'ja';
+  const header = isJa
+    ? '### ゼロトラスト目標トポロジー＆攻撃経路図 (Mermaid)'
+    : '### Zero-Trust Target Topology & Attack-Path Diagram (Mermaid)';
+
+  if (graph.paths.length === 0) {
+    return [
+      header,
+      '```mermaid',
+      'flowchart LR',
+      isJa
+        ? '  Internet["外部ユーザー / パートナー"] -->|"HTTPS / TLS 1.3"| WAF["External ALB + Cloud Armor WAF"]'
+        : '  Internet["External Client / Partner"] -->|"HTTPS / TLS 1.3"| WAF["External ALB + Cloud Armor WAF"]',
+      isJa
+        ? '  WAF -->|"IAP / App Check"| Runtime["Cloud Run / GKE (Workload Identity · Non-Root)"]'
+        : '  WAF -->|"IAP / App Check"| Runtime["Cloud Run / GKE (Workload Identity · Non-Root)"]',
+      isJa
+        ? '  Runtime -->|"PSC 閉域接続 (VPC-SC)"| Data["Cloud SQL mTLS+IAM / Vertex Model Armor / KMS CMEK"]'
+        : '  Runtime -->|"Private Service Connect (VPC-SC)"| Data["Cloud SQL mTLS+IAM / Vertex Model Armor / KMS CMEK"]',
+      '```',
+      '',
+    ];
+  }
+
+  const nodeLabelById = new Map(graph.nodes.map(n => [n.id, n.label]));
+  const lines: string[] = [header, '```mermaid', 'flowchart LR'];
+  const maxPaths = graph.paths.slice(0, 4);
+  const emittedNodes = new Set<string>();
+  const idMap = new Map<string, string>();
+  const shortId = (rawId: string): string => {
+    const existing = idMap.get(rawId);
+    if (existing) return existing;
+    const assigned = `N${idMap.size + 1}`;
+    idMap.set(rawId, assigned);
+    return assigned;
+  };
+  for (let pIdx = 0; pIdx < maxPaths.length; pIdx++) {
+    const p = maxPaths[pIdx];
+    const sevLabel = `${p.severity.toUpperCase()} (${p.confidence === 'confirmed' ? (isJa ? '確定' : 'confirmed') : (isJa ? '潜在' : 'potential')})`;
+    for (let i = 0; i < p.nodes.length - 1; i++) {
+      const fromId = shortId(p.nodes[i]);
+      const toId = shortId(p.nodes[i + 1]);
+      const fromText = sanitizeMermaidLabel(nodeLabelById.get(p.nodes[i]) ?? p.nodes[i]);
+      const toText = sanitizeMermaidLabel(nodeLabelById.get(p.nodes[i + 1]) ?? p.nodes[i + 1]);
+      const fromDecl = emittedNodes.has(fromId) ? fromId : `${fromId}["${fromText}"]`;
+      const toDecl = emittedNodes.has(toId) ? toId : `${toId}["${toText}"]`;
+      emittedNodes.add(fromId);
+      emittedNodes.add(toId);
+      const edgeTag = i === 0 ? `|"${sevLabel}"|` : '-->';
+      lines.push(`  ${fromDecl} ${edgeTag === '-->' ? '-->' : `-->${edgeTag}`} ${toDecl}`);
+    }
+  }
+  lines.push(
+    isJa
+      ? '  Choke["推奨遮断ゲート: VPC-SC + Cloud Armor + Keyless WIF + CMEK"] -.->|"緩和統制"| N1'
+      : '  Choke["Recommended Choke Point: VPC-SC + Cloud Armor + Keyless WIF + CMEK"] -.->|"Mitigate"| N1',
+    '```',
+    '',
+  );
+  return lines;
+}
+
+export function summarizeGraphForConsulting(
+  graph: GraphResult,
+  shieldReport?: AuditReport,
+): ConsultingPostureSummary {
+  const { counts, incomplete, unscoped, pillarScores, overallScore, grade } = computeConsultingMetrics(graph);
+  const wbsEnterprise = computeConsultingWbs({
+    graph,
+    remediations: [],
+    audience: 'enterprise',
+    ...(shieldReport ? { shieldReport } : {}),
+  });
+  const wbsMunicipal = computeConsultingWbs({
+    graph,
+    remediations: [],
+    audience: 'municipal',
+    ...(shieldReport ? { shieldReport } : {}),
+  });
+  const wbsSme = computeConsultingWbs({
+    graph,
+    remediations: [],
+    audience: 'sme',
+    ...(shieldReport ? { shieldReport } : {}),
+  });
+
+  return {
+    cloudScanStatus: incomplete ? 'INCOMPLETE' : unscoped ? 'UNSCOPED' : 'COMPLETE',
+    cloudMaturityScore: unscoped || incomplete ? null : overallScore,
+    cloudGrade: grade,
+    cloudFindingsCount: graph.findings.length,
+    cloudBlockerCount: counts.blocker,
+    cloudHighCount: counts.high,
+    cloudMediumCount: counts.medium,
+    attackPathsCount: graph.paths.length,
+    topAttackPaths: graph.paths.slice(0, 5).map(p => ({
+      severity: p.severity,
+      confidence: p.confidence,
+      description: localizePathJa(p.description),
+    })),
+    pillarScores: pillarScores.map(item => ({
+      pillar: item.pillar,
+      labelJa: PILLAR_JA[item.pillar] ?? item.pillar,
+      score: unscoped ? null : item.score,
+      grade: unscoped ? 'UNSCOPED' : scoreGrade(item.score, incomplete),
+    })),
+    wbsByAudience: {
+      enterprise: {
+        totalHours: wbsEnterprise.totalHours,
+        totalJpy: wbsEnterprise.totalJpy,
+        totalUsd: wbsEnterprise.totalUsd,
+        workstreamCount: wbsEnterprise.items.length,
+      },
+      municipal: {
+        totalHours: wbsMunicipal.totalHours,
+        totalJpy: wbsMunicipal.totalJpy,
+        totalUsd: wbsMunicipal.totalUsd,
+        workstreamCount: wbsMunicipal.items.length,
+      },
+      sme: {
+        totalHours: wbsSme.totalHours,
+        totalJpy: wbsSme.totalJpy,
+        totalUsd: wbsSme.totalUsd,
+        workstreamCount: wbsSme.items.length,
+      },
+    },
+  };
+}
+
+export function formatUnifiedBlueprint(
+  blueprintMarkdown: string,
+  shieldReport: AuditReport,
+  lang: ReportLanguage,
+): string {
+  const isJa = lang === 'ja';
+  const shieldUnscoped =
+    shieldReport.scannedFiles === 0 ||
+    shieldReport.stackSummaries.every((s) => !s.evaluated);
+  const overallScoreLabel = shieldUnscoped
+    ? isJa
+      ? '**N/A (UNSCOPED — 評価対象のコード・構成ファイル 0 件のため未評価)**'
+      : '**N/A (UNSCOPED — 0 code/stack files evaluated)**'
+    : `**${shieldReport.overallDefenseScore}/100**`;
+
+  const sectionLines: string[] = [
+    blueprintMarkdown.trimEnd(),
+    '',
+    '---',
+    '',
+    isJa
+      ? `## 9. 4-Stack ソースコード＆1,529種シークレット防衛シールド統合監査 (${shieldReport.repoName})`
+      : `## 9. 4-Stack Source Code & 1,529-Pattern Secret Shield Unified Audit (${shieldReport.repoName})`,
+    isJa
+      ? `- **総合コード防御スコア**: ${overallScoreLabel}`
+      : `- **Overall Code Defense Score**: ${overallScoreLabel}`,
+    isJa
+      ? `- **走査ファイル数**: ${shieldReport.scannedFiles} files (切り詰め: \`${shieldReport.scanTruncated}\` · 自動マスク保護機密: ${shieldReport.redactedSecretsCount} 箇所 · 所要 ${shieldReport.durationMs}ms)`
+      : `- **Scanned Files**: ${shieldReport.scannedFiles} files (Truncated: \`${shieldReport.scanTruncated}\` · Redacted Secrets Protected: ${shieldReport.redactedSecretsCount} · Duration: ${shieldReport.durationMs}ms)`,
+    isJa
+      ? `- **エグゼクティブ予防要約**: ${shieldReport.executiveSummary}`
+      : `- **Executive Preventive Summary**: ${shieldReport.executiveSummary}`,
+    '',
+    isJa ? '### 4技術スタック別・防御姿勢スコア一覧' : '### 4-Stack Defense Posture Breakdown',
+    isJa
+      ? '| 技術スタック | 対象ファイル | 防御スコア | 指摘内訳 (Critical / High / Medium / Low) |'
+      : '| Stack | Detected Files | Defense Score | Findings (Critical / High / Medium / Low) |',
+    '| --- | ---: | ---: | --- |',
+    ...shieldReport.stackSummaries.map((s) => {
+      const hasAnyFinding = s.criticalCount + s.highCount + s.mediumCount + s.lowCount > 0;
+      if (s.detectedFiles === 0 && !hasAnyFinding) {
+        return isJa
+          ? `| ${s.label} | 0 | N/A (対象 0件) | - |`
+          : `| ${s.label} | 0 | N/A (0 files) | - |`;
+      }
+      return `| ${s.label} | ${s.detectedFiles} | **${s.defenseScore}/100** | C:${s.criticalCount} / H:${s.highCount} / M:${s.mediumCount} / L:${s.lowCount} |`;
+    }),
+    '',
+    isJa
+      ? '### 直交エンジニアリング・クラフト＆テスタビリティ診断 (Orthogonal Skill & Testability Archetype)'
+      : '### Orthogonal Engineering Craft & Testability Archetype Diagnosis',
+    isJa
+      ? `- **診断アーキタイプ**: \`${shieldReport.craftProfile.archetypeId}\` — **${shieldReport.craftProfile.archetypeLabel}**`
+      : `- **Diagnosed Archetype**: \`${shieldReport.craftProfile.archetypeId}\` — **${shieldReport.craftProfile.archetypeLabel}**`,
+    isJa
+      ? `- **構造診断サマリー**: ${shieldReport.craftProfile.diagnosisSummary}`
+      : `- **Structural Diagnosis**: ${shieldReport.craftProfile.diagnosisSummary}`,
+    '',
+    isJa
+      ? '| 直交スキル評価軸 (Orthogonal Axis) | スコア | 構造テレメトリ指標 |'
+      : '| Orthogonal Evaluation Axis | Score | Structural Telemetry Metric |',
+    '| --- | ---: | --- |',
+    isJa
+      ? `| アルゴリズム・暗号・データ構造深度 | **${shieldReport.craftProfile.dimensions.algorithmicDepthScore}/100** | アルゴリズム/暗号プリミティブ信号: ${shieldReport.craftProfile.metrics.algorithmicSignalCount} 件 |`
+      : `| Algorithmic, Crypto & Data-Structure Depth | **${shieldReport.craftProfile.dimensions.algorithmicDepthScore}/100** | Algorithmic/Crypto Primitive Signals: ${shieldReport.craftProfile.metrics.algorithmicSignalCount} |`,
+    isJa
+      ? `| テスタビリティ・DI疎結合度 (Testability) | **${shieldReport.craftProfile.dimensions.testabilityScore}/100** | 本番コード: ${shieldReport.craftProfile.metrics.productionCodeFiles} / テスト: ${shieldReport.craftProfile.metrics.testFiles} (比率: ${shieldReport.craftProfile.metrics.testToCodeRatio}) · I/O密結合: ${shieldReport.craftProfile.metrics.coupledIoInAlgorithmicFiles} 件 |`
+      : `| Testability & Dependency Injection Decoupling | **${shieldReport.craftProfile.dimensions.testabilityScore}/100** | Prod Files: ${shieldReport.craftProfile.metrics.productionCodeFiles} / Tests: ${shieldReport.craftProfile.metrics.testFiles} (Ratio: ${shieldReport.craftProfile.metrics.testToCodeRatio}) · Coupled I/O in Algo: ${shieldReport.craftProfile.metrics.coupledIoInAlgorithmicFiles} |`,
+    isJa
+      ? `| 決定論性・境界制御 (Determinism & Bounds) | **${shieldReport.craftProfile.dimensions.determinismScore}/100** | 非注入クロック/PRNG状態: ${shieldReport.craftProfile.metrics.uninjectedNonDeterminismFiles} 件 · 巨大Godモジュール: ${shieldReport.craftProfile.metrics.oversizedGodModules} 件 |`
+      : `| Determinism & Resource Bounds | **${shieldReport.craftProfile.dimensions.determinismScore}/100** | Uninjected Clock/PRNG Files: ${shieldReport.craftProfile.metrics.uninjectedNonDeterminismFiles} · Untested God-Modules: ${shieldReport.craftProfile.metrics.oversizedGodModules} |`,
+    isJa
+      ? `| セキュリティ信頼境界 (Security Boundary) | **${shieldReport.craftProfile.dimensions.securityBoundaryScore}/100** | 4-Stack ゼロトラスト境界防御スコア連動 |`
+      : `| Security & Trust Boundary Isolation | **${shieldReport.craftProfile.dimensions.securityBoundaryScore}/100** | Coupled with 4-Stack Zero-Trust Boundary Posture |`,
+    '',
+    ...(shieldReport.craftProfile.untestableHotspots.length > 0
+      ? [
+          isJa
+            ? '#### Untestable Code / 非対称結合ホットスポット (`LNG-CRAFT-001..003`)'
+            : '#### Untestable Code & Asymmetry Hotspots (`LNG-CRAFT-001..003`)',
+          ...shieldReport.craftProfile.untestableHotspots.flatMap((h) => [
+            `- **[\`${h.ruleId}\`]** \`${h.filePath}:${h.line}\` — **${h.title}**`,
+            `  - ${h.asymmetrySignal}`,
+            `  - *Refactoring*: ${h.refactoringPatch}`,
+          ]),
+          '',
+        ]
+      : []),
+    isJa ? '### 4-Stack コードレベル優先指摘一覧' : '### 4-Stack Code-Level Prioritized Findings',
+  ];
+
+  if (shieldReport.findings.length === 0) {
+    sectionLines.push(
+      isJa
+        ? '4技術スタック全体で重大な静的コード露出は検出されませんでした。'
+        : 'No static code exposures were detected across the 4 technology stacks.',
+    );
+  } else {
+    for (const f of shieldReport.findings.slice(0, 25)) {
+      sectionLines.push(
+        `- **[${f.severity.toUpperCase()}]** \`${f.filePath}:${f.line}\` — **${f.title}** (\`${f.ruleId}\` · *${f.stride}* · *${f.cwe}* · *${f.owaspAsvs}*)`,
+        `  - ${f.rootCause}`,
+      );
+    }
+  }
+
+  sectionLines.push(
+    '',
+    isJa
+      ? '### AI エージェント用・第一原理修正プロンプト'
+      : '### AI Agent First-Principles Remediation Prompt',
+    '```text',
+    shieldReport.remediationPrompt,
+    '```',
+  );
+
+  return `${sectionLines.join('\n')}\n`;
+}
+
+export function formatBlueprint(
+  graph: GraphResult,
+  prover?: DualProverVerdict,
+  remediations: Remediation[] = [],
+  lang: ReportLanguage = 'en',
+  audience: ConsultingAudience = 'enterprise',
+  options: BlueprintFormatOptions = {},
+): string {
+  const { counts, distinctRuleIds, incomplete, unscoped, pillarScores, overallScore, grade } =
+    computeConsultingMetrics(graph);
   const wbs = computeConsultingWbs({
     graph,
     prover,
@@ -818,6 +1241,10 @@ export function formatBlueprint(
     const scoreLineJa = unscoped
       ? `- アーキテクチャ成熟度スコア: N/A (Grade: UNSCOPED — 構成ファイル未提出)`
       : `- アーキテクチャ成熟度スコア: ${overallScore}/100 (Grade: ${grade})`;
+    const shieldEvaluated = options.shieldReport !== undefined && options.shieldReport.stackSummaries.some(s => s.evaluated);
+    const codeLayerLineJa = shieldEvaluated
+      ? `- アプリケーション＆シークレット層 (4-Stack Shield): ${options.shieldReport!.overallDefenseScore}/100 (走査 ${options.shieldReport!.scannedFiles} files · クラフト診断: \`${options.shieldReport!.craftProfile.archetypeId}\`)`
+      : undefined;
     const roiLineJa = wbs.totalHours === 0
       ? `- 外部コンサル削減効果の試算: ¥0（実測WBS工数 0.0h — 評価対象ファイル 0 件）`
       : `- 外部コンサル削減効果の試算: ¥${wbs.totalJpy.toLocaleString('en-US')}（実測WBS工数 合計 ${wbs.totalHours.toFixed(1)}h · 実行 ${wbs.items.length} 工程を ¥0 で代替）`;
@@ -832,6 +1259,7 @@ export function formatBlueprint(
       `- 対象コンサルプロファイル: ${audienceLabelJa}`,
       `- 走査ステータス: ${scanStatusJa}`,
       scoreLineJa,
+      ...(codeLayerLineJa ? [codeLayerLineJa] : []),
       `- 検出件数: 合計 ${graph.findings.length} 件 (BLOCKER: ${counts.blocker}, HIGH: ${counts.high}, MEDIUM: ${counts.medium}, LOW: ${counts.low})`,
       `- 到達可能なクロス境界攻撃経路: ${graph.paths.length} 本`,
       `- 解析対象クラウド証跡 (L0 Graph): リソース/IDノード ${graph.nodes.length} 件 · 権限エッジ ${graph.edges.length} 本`,
@@ -873,10 +1301,19 @@ export function formatBlueprint(
           : ['| `静的違反なし (提出範囲内)` | 提出構成ファイル内で既知の静的違反なし（※実環境・ISMAP運用監査の代替ではありません） | 提出構成ファイル内で既知の静的違反なし（※実運用統制は別途要確認） | 提出構成ファイル内で既知の静的違反なし（※SOC2 / ISO27001 運用証跡の代替ではありません） |']),
       '',
       '## 2. 30 / 60 / 90日 自律改修ロードマップ',
-      '- **フェーズ 1（1〜30日目 — 即時封じ込め＆AI Airlock 接続）**: BLOCKER および確定公開露出（Firebase Rules、0.0.0.0/0 の Cloud SQL、公開 BigQuery データセット、公開 Cloud Run invoker、ログ改ざん）を遮断し、`atlas-sovereign mcp-config --client gemini` で社内 AI の MCP サーバーを読み取り専用化する。',
-      '- **フェーズ 2（31〜60日目 — ID・AI・データ主権・BCP・FinOps 堅牢化）**: 既定サービスアカウントの最小権限分離、GKE Workload Identity 有効化、Vertex AI 公開 IP 無効化、国内リージョン（東京・大阪）固定、Cloud SQL のマルチゾーン HA（`REGIONAL`）・TLS・削除保護・バックアップ強制、CMEK 鍵設定、Storage ライフサイクル設定、サーバーレス上限設定、および GitHub WIF / Actions 固定を実施する。',
-      '- **フェーズ 3（61〜90日目 — 自走型 CI/CD 退行防止ゲート）**: GitHub Actions の Pull Request チェックに `atlas-sovereign audit` を組み込み、外部コンサルなしで今後の設定退行を自動ブロックする。',
+      '- **フェーズ 1（1〜30日目 — 即時封じ込め＆AI Airlock 接続）**: BLOCKER および確定公開露出（Firebase Rules / Data Connect `PUBLIC` ミューテーション、`0.0.0.0/0` Cloud SQL、公開 BigQuery / Storage バケット、公開 Cloud Run / Vertex エンドポイント、静的SA鍵・ログ改ざん）を遮断し、`atlas-sovereign mcp-config --client gemini` で社内 AI の MCP サーバーを読み取り専用化する。',
+      '- **フェーズ 2（31〜60日目 — ゼロトラスト境界・Model Armor・データ主権・BCP 堅牢化）**: Organization Policy（`iam.disableServiceAccountKeyCreation` / `storage.publicAccessPrevention`）強制、VPC Service Controls + Private Service Connect による閉域化、`google_model_armor_template` 導入、国内リージョン（東京 `asia-northeast1`・大阪 `asia-northeast2`）固定、Cloud SQL の `REGIONAL` HA・`TRUSTED_CLIENT_CERTIFICATE_REQUIRED`・`cloudsql.iam_authentication = "on"`・削除保護・PITR強制、Vertex AI / Vector Search / Storage への Cloud KMS HSM CMEK 設定、Binary Authorization 強制を実施する。',
+      '- **フェーズ 3（61〜90日目 — 自走型 CI/CD 退行防止ゲート）**: GitHub Actions の Pull Request チェック（40桁SHA固定・WIF条件固定）に `atlas-sovereign audit` と `longinus --sarif` を組み込み、外部コンサルなしで設定・コード双方の退行を自動ブロックする。',
       '',
+      '### 公式ベストプラクティス準拠・目標リファレンスアーキテクチャ (2026 Official Target Reference Architecture)',
+      '| 防御レイヤー | 2026 公式 Google Cloud / Firebase 準拠基準 | 本プロファイルでの重点統制 |',
+      '| :--- | :--- | :--- |',
+      '| **1. ゼロトラスト境界・通信** | **VPC Service Controls** (`restricted_services` で Vertex AI / Storage / BigQuery / Secret Manager を囲い込み) + **Private Service Connect (PSC)** + External ALB + **Cloud Armor WAF** + Cloud Run `Direct VPC Egress` & `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` | ' + (audience === 'municipal' ? '総務省三層の対策・β\'モデル準拠の閉域PSC通信と国内リージョン（東京/大阪）厳格固定' : audience === 'sme' ? '公開APIへのCloud Armor適用と不要公開ポート・バケット（UBLA/PAP）の全遮断' : 'マルチプロジェクトVPC-SC境界・Cloud Armorレート制限・Secret Manager実行時注入の完全自動化') + ' |',
+      '| **2. キーレスID・DB認証** | Org Policy `constraints/iam.disableServiceAccountKeyCreation` 強制 + GitHub **WIF**（`attribute.repository` 厳格一致）+ GKE `Workload Identity` & `Dataplane V2` + Cloud SQL `cloudsql.iam_authentication = "on"` & `ssl_mode = "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"` | ' + (audience === 'municipal' ? '委託先SIer含めた静的SA鍵の全面廃止と特権IAM（TokenCreator/actAs）の職務分掌監査' : audience === 'sme' ? '既定SAの廃止・CI静的鍵ゼロ化による低コストな侵害連鎖遮断' : 'SOC2 CC6 / ISO 27001:2022 A.5-A.8 準拠のゼロトラストIDライフサイクル統制') + ' |',
+      '| **3. ソブリンAI・Model Armor** | **Model Armor** (`google_model_armor_template`: PI/Jailbreak + Malicious URI + SDP 強制・SCC統合) + Vertex AI / Vector Search 閉域エンドポイント (`public_endpoint_enabled = false`) + **Cloud KMS HSM CMEK** (Crypto-Shredding対応) + Gemini Interactions API `store: false` + `atlas-sovereign airlock` | ' + (audience === 'municipal' ? '行政データのLLM学習非利用保証（store:false）・国内リージョン推論・CMEK即時鍵失効設計' : audience === 'sme' ? '顧客個人情報流出・プロンプト注入を無償Airlock＋Model Armorで二重防御' : 'ISO/IEC 42001:2023・NIST AI RMF / AI 600-1 準拠のAIガバナンス＆SCC一元監視') + ' |',
+      '| **4. サプライチェーン・Firebase・FinOps** | **Binary Authorization** (`REQUIRE_ATTESTATION`) + Distroless `nonroot` `@sha256` 固定 + Firebase **App Check** 強制（`enforceAppCheck: true`）＆ **Data Connect `@auth(level: USER)`** + Cloud Run/Functions `max_instance_count` 上限 & 課金予算サーキットブレーカー | ' + (audience === 'municipal' ? 'ISMAP 14.2 準拠の署名済みコンテナ実行保証・Cloud SQL `REGIONAL` 震災BCP冗長化・歳出予算上限固定' : audience === 'sme' ? '経産省サプライチェーン対策評価制度の証跡自動出力・Denial-of-Wallet課金爆発防止とLifecycle費目最適化' : '全4スタックコード + IaC + SARIF PRゲートによる継続的エンジニアリング品質・FinOps統制') + ' |',
+      '',
+      ...buildMermaidTopologyLines(graph, 'ja'),
       '## 3. 統制ドメイン別の優先指摘一覧',
     );
     if (!graph.findings.length) {
@@ -942,6 +1379,10 @@ export function formatBlueprint(
   const scoreLineEn = unscoped
     ? `- Architecture Maturity Score: N/A (Grade: UNSCOPED — 0 infrastructure inputs analyzed)`
     : `- Architecture Maturity Score: ${overallScore}/100 (Grade: ${grade})`;
+  const shieldEvaluatedEn = options.shieldReport !== undefined && options.shieldReport.stackSummaries.some(s => s.evaluated);
+  const codeLayerLineEn = shieldEvaluatedEn
+    ? `- Application & Secret Shield Layer (4-Stack): ${options.shieldReport!.overallDefenseScore}/100 (${options.shieldReport!.scannedFiles} files · Craft Archetype: \`${options.shieldReport!.craftProfile.archetypeId}\`)`
+    : undefined;
   const roiLineEn = wbs.totalHours === 0
     ? `- Estimated External Consulting Equivalent Saved: $0 (0.0h — 0 auditable files submitted)`
     : `- Estimated External Consulting Equivalent Saved: $${wbs.totalUsd.toLocaleString('en-US')} (${wbs.totalHours.toFixed(1)}h across ${wbs.items.length} WBS workstreams displaced for $0)`;
@@ -956,6 +1397,7 @@ export function formatBlueprint(
     `- Consulting Profile: ${audienceLabelEn}`,
     `- Scan Status: ${scanStatusEn}`,
     scoreLineEn,
+    ...(codeLayerLineEn ? [codeLayerLineEn] : []),
     `- Findings: ${graph.findings.length} total (BLOCKER: ${counts.blocker}, HIGH: ${counts.high}, MEDIUM: ${counts.medium}, LOW: ${counts.low})`,
     `- Reachable Cross-Boundary Attack Paths: ${graph.paths.length}`,
     `- Analyzed Cloud/IaC Evidence (L0 Graph): ${graph.nodes.length} resource/identity nodes · ${graph.edges.length} permission edges`,
@@ -997,10 +1439,19 @@ export function formatBlueprint(
         : ['| `No Static Violations (In-Scope)` | No static misconfigurations in analyzed files (not a live SOC2/ISO27001 operational certification) | No static misconfigurations in analyzed files (verify live GovCloud/ISMAP controls) | No static misconfigurations in analyzed files (verify runtime operational controls) |']),
     '',
     '## 2. Autonomous 30 / 60 / 90-Day Remediation Roadmap',
-    '- **Phase 1 (Day 1-30 — Immediate Containment & AI Airlock)**: Eliminate BLOCKER and confirmed public exposures (Firebase rules, 0.0.0.0/0 Cloud SQL, public BigQuery datasets, public invokers, logging tampering) and wrap internal AI MCP servers with `atlas-sovereign mcp-config --client gemini`.',
-    '- **Phase 2 (Day 31-60 — Identity, AI, Data Sovereignty, BCP & FinOps Hardening)**: Replace default Compute/AppEngine/CloudBuild/GKE service accounts with least-privilege identities, enable GKE Workload Identity, disable public IP on Vertex AI Workbench, pin domestic data residency, enforce Cloud SQL REGIONAL HA, TLS & deletion/backup guardrails, configure CMEK keys and Storage lifecycle rules, cap serverless `max_instance_count`, and pin GitHub WIF / Actions.',
-    '- **Phase 3 (Day 61-90 — Continuous Self-Driving CI/CD Gate)**: Enforce `atlas-sovereign audit` in GitHub Actions pull-request checks so posture drift is blocked automatically without external consultants.',
+    '- **Phase 1 (Day 1-30 — Immediate Containment & AI Airlock)**: Eliminate BLOCKER and confirmed public exposures (Firebase Rules / Data Connect `PUBLIC` mutations, 0.0.0.0/0 Cloud SQL, public BigQuery/Storage buckets, public Cloud Run / Vertex endpoints, static SA keys, logging tampering) and wrap internal AI MCP servers with `atlas-sovereign mcp-config --client gemini`.',
+    '- **Phase 2 (Day 31-60 — Zero-Trust Perimeter, Model Armor, Sovereignty, BCP & FinOps Hardening)**: Enforce Organization Policies (`iam.disableServiceAccountKeyCreation`, `storage.publicAccessPrevention`), establish VPC Service Controls + Private Service Connect perimeters, deploy `google_model_armor_template` prompt/PII filters, enforce Cloud SQL `REGIONAL` HA + `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` + `cloudsql.iam_authentication` + PITR, apply Cloud KMS HSM CMEK across Storage/Vertex AI/Vector Search, enable GKE Workload Identity & Binary Authorization (`REQUIRE_ATTESTATION`), cap serverless `max_instance_count`, and pin GitHub WIF / Actions.',
+    '- **Phase 3 (Day 61-90 — Continuous Self-Driving CI/CD Gate)**: Enforce `atlas-sovereign audit` and `longinus --sarif` in 40-char SHA-pinned GitHub Actions pull-request checks so posture drift is blocked automatically without external consultants.',
     '',
+    '### 2026 Official Google Cloud, Firebase & Sovereign AI Reference Architecture',
+    '| Control Layer | Official 2026 Google Cloud / Firebase Baseline | Profile-Specific Priority |',
+    '| :--- | :--- | :--- |',
+    '| **1. Zero-Trust Perimeter** | **VPC Service Controls** (protecting Vertex AI, Storage, BigQuery, Secret Manager) + **Private Service Connect (PSC)** + External ALB + **Cloud Armor WAF** + Cloud Run Direct VPC Egress & `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` | ' + (audience === 'municipal' ? 'GovCloud isolated PSC routing and strict domestic region pinning (`asia-northeast1` / `asia-northeast2`)' : audience === 'sme' ? 'Cloud Armor front-door rate limiting and Storage Uniform Bucket-Level Access + enforced Public Access Prevention' : 'Cross-project VPC-SC exfiltration perimeter with automated Secret Manager runtime injection') + ' |',
+    '| **2. Keyless Identity & DB Auth** | Org Policy `constraints/iam.disableServiceAccountKeyCreation` + pinned GitHub **WIF** (`attribute.repository`) + GKE **Workload Identity** & **Dataplane V2** + Cloud SQL `cloudsql.iam_authentication = "on"` & `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` | ' + (audience === 'municipal' ? 'Zero static SA JSON keys across SIer/contractor workflows and separation of duties on impersonation IAM' : audience === 'sme' ? 'Immediate static key elimination and removal of default Compute/Cloud Build service accounts' : 'SOC2 CC6 / ISO/IEC 27001:2022 A.5-A.8 continuous IAM & database authentication governance') + ' |',
+    '| **3. Sovereign AI & Model Armor** | **Model Armor** (`google_model_armor_template` PI/Jailbreak, Malicious URI, SDP -> SCC) + Private Vertex AI & Vector Search (`public_endpoint_enabled = false`) + **Cloud KMS HSM CMEK** + Gemini Interactions API `store: false` + `atlas-sovereign airlock` | ' + (audience === 'municipal' ? 'Zero training retention (`store:false`), domestic inference endpoints, and instant CMEK crypto-shredding' : audience === 'sme' ? 'Dual-layer prompt injection & PII redaction via zero-cost Airlock + Model Armor' : 'ISO/IEC 42001:2023 & NIST AI RMF / AI 600-1 AI risk governance integrated with SCC') + ' |',
+    '| **4. Supply Chain, Firebase & FinOps** | **Binary Authorization** (`REQUIRE_ATTESTATION`) + Distroless `nonroot` `@sha256` + Firebase **App Check** (`enforceAppCheck: true`) & **Data Connect `@auth(level: USER)`** + `max_instance_count` & billing budget circuit breakers | ' + (audience === 'municipal' ? 'ISMAP 14.2 signed container attestation, Cloud SQL `REGIONAL` disaster BCP HA, and public budget caps' : audience === 'sme' ? 'Partner supply-chain security attestation, Denial-of-Wallet protection, and Storage lifecycle cost control' : 'Continuous 4-stack Shield + L0 IaC SARIF CI/CD gating with zero runtime regressions') + ' |',
+    '',
+    ...buildMermaidTopologyLines(graph, 'en'),
     '## 3. Prioritized Findings & Control Domains',
   );
   if (!graph.findings.length) {

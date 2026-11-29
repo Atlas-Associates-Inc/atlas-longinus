@@ -130,6 +130,40 @@ export interface EngineeringCraftProfile {
   untestableHotspots: UntestableCodeHotspot[];
 }
 
+export interface ConsultingAudienceWbsTotals {
+  totalHours: number;
+  totalJpy: number;
+  totalUsd: number;
+  workstreamCount: number;
+}
+
+export interface ConsultingPostureSummary {
+  cloudScanStatus: 'COMPLETE' | 'UNSCOPED' | 'INCOMPLETE';
+  cloudMaturityScore: number | null;
+  cloudGrade: string;
+  cloudFindingsCount: number;
+  cloudBlockerCount: number;
+  cloudHighCount: number;
+  cloudMediumCount: number;
+  attackPathsCount: number;
+  topAttackPaths: Array<{
+    severity: string;
+    confidence: string;
+    description: string;
+  }>;
+  pillarScores: Array<{
+    pillar: string;
+    labelJa: string;
+    score: number | null;
+    grade: string;
+  }>;
+  wbsByAudience: {
+    enterprise: ConsultingAudienceWbsTotals;
+    municipal: ConsultingAudienceWbsTotals;
+    sme: ConsultingAudienceWbsTotals;
+  };
+}
+
 export interface AuditReport {
   auditId: string;
   targetPath: string;
@@ -160,6 +194,7 @@ export interface AuditReport {
   };
   findings: SecurityFinding[];
   craftProfile: EngineeringCraftProfile;
+  consultingSummary?: ConsultingPostureSummary;
   destructionCertificate: DestructionCertificate;
 }
 

@@ -2,7 +2,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanDirectory } from '../graph/attack-graph.ts';
-import { formatBlueprint } from '../report/formatter.ts';
+import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
 import { proposeRemediations } from '../report/remediation.ts';
 import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
 import { executeDefensiveAudit, scanPortfolioDirectory } from './geminiAnalyzer.ts';
@@ -61,125 +61,6 @@ function validateAudience(raw: string): ConsultingAudience {
     throw new Error('Invalid --audience value. Expected one of: enterprise, municipal, sme.');
   }
   return normalized;
-}
-
-function formatUnifiedBlueprintAndShield(
-  blueprintMarkdown: string,
-  shieldReport: AuditReport,
-  lang: ReportLanguage,
-): string {
-  const isJa = lang === 'ja';
-  const shieldUnscoped =
-    shieldReport.scannedFiles === 0 ||
-    shieldReport.stackSummaries.every((s) => !s.evaluated);
-  const overallScoreLabel = shieldUnscoped
-    ? isJa
-      ? '**N/A (UNSCOPED — 評価対象のコード・構成ファイル 0 件のため未評価)**'
-      : '**N/A (UNSCOPED — 0 code/stack files evaluated)**'
-    : `**${shieldReport.overallDefenseScore}/100**`;
-
-  const sectionLines: string[] = [
-    blueprintMarkdown.trimEnd(),
-    '',
-    '---',
-    '',
-    isJa
-      ? `## 9. 4-Stack ソースコード＆1,529種シークレット防衛シールド統合監査 (${shieldReport.repoName})`
-      : `## 9. 4-Stack Source Code & 1,529-Pattern Secret Shield Unified Audit (${shieldReport.repoName})`,
-    isJa
-      ? `- **総合コード防御スコア**: ${overallScoreLabel}`
-      : `- **Overall Code Defense Score**: ${overallScoreLabel}`,
-    isJa
-      ? `- **走査ファイル数**: ${shieldReport.scannedFiles} files (切り詰め: \`${shieldReport.scanTruncated}\` · 自動マスク保護機密: ${shieldReport.redactedSecretsCount} 箇所 · 所要 ${shieldReport.durationMs}ms)`
-      : `- **Scanned Files**: ${shieldReport.scannedFiles} files (Truncated: \`${shieldReport.scanTruncated}\` · Redacted Secrets Protected: ${shieldReport.redactedSecretsCount} · Duration: ${shieldReport.durationMs}ms)`,
-    isJa
-      ? `- **エグゼクティブ予防要約**: ${shieldReport.executiveSummary}`
-      : `- **Executive Preventive Summary**: ${shieldReport.executiveSummary}`,
-    '',
-    isJa ? '### 4技術スタック別・防御姿勢スコア一覧' : '### 4-Stack Defense Posture Breakdown',
-    isJa
-      ? '| 技術スタック | 対象ファイル | 防御スコア | 指摘内訳 (Critical / High / Medium / Low) |'
-      : '| Stack | Detected Files | Defense Score | Findings (Critical / High / Medium / Low) |',
-    '| --- | ---: | ---: | --- |',
-    ...shieldReport.stackSummaries.map((s) => {
-      const hasAnyFinding = s.criticalCount + s.highCount + s.mediumCount + s.lowCount > 0;
-      if (s.detectedFiles === 0 && !hasAnyFinding) {
-        return isJa
-          ? `| ${s.label} | 0 | N/A (対象 0件) | - |`
-          : `| ${s.label} | 0 | N/A (0 files) | - |`;
-      }
-      return `| ${s.label} | ${s.detectedFiles} | **${s.defenseScore}/100** | C:${s.criticalCount} / H:${s.highCount} / M:${s.mediumCount} / L:${s.lowCount} |`;
-    }),
-    '',
-    isJa
-      ? '### 直交エンジニアリング・クラフト＆テスタビリティ診断 (Orthogonal Skill & Testability Archetype)'
-      : '### Orthogonal Engineering Craft & Testability Archetype Diagnosis',
-    isJa
-      ? `- **診断アーキタイプ**: \`${shieldReport.craftProfile.archetypeId}\` — **${shieldReport.craftProfile.archetypeLabel}**`
-      : `- **Diagnosed Archetype**: \`${shieldReport.craftProfile.archetypeId}\` — **${shieldReport.craftProfile.archetypeLabel}**`,
-    isJa
-      ? `- **構造診断サマリー**: ${shieldReport.craftProfile.diagnosisSummary}`
-      : `- **Structural Diagnosis**: ${shieldReport.craftProfile.diagnosisSummary}`,
-    '',
-    isJa
-      ? '| 直交スキル評価軸 (Orthogonal Axis) | スコア | 構造テレメトリ指標 |'
-      : '| Orthogonal Evaluation Axis | Score | Structural Telemetry Metric |',
-    '| --- | ---: | --- |',
-    isJa
-      ? `| アルゴリズム・暗号・データ構造深度 | **${shieldReport.craftProfile.dimensions.algorithmicDepthScore}/100** | アルゴリズム/暗号プリミティブ信号: ${shieldReport.craftProfile.metrics.algorithmicSignalCount} 件 |`
-      : `| Algorithmic, Crypto & Data-Structure Depth | **${shieldReport.craftProfile.dimensions.algorithmicDepthScore}/100** | Algorithmic/Crypto Primitive Signals: ${shieldReport.craftProfile.metrics.algorithmicSignalCount} |`,
-    isJa
-      ? `| テスタビリティ・DI疎結合度 (Testability) | **${shieldReport.craftProfile.dimensions.testabilityScore}/100** | 本番コード: ${shieldReport.craftProfile.metrics.productionCodeFiles} / テスト: ${shieldReport.craftProfile.metrics.testFiles} (比率: ${shieldReport.craftProfile.metrics.testToCodeRatio}) · I/O密結合: ${shieldReport.craftProfile.metrics.coupledIoInAlgorithmicFiles} 件 |`
-      : `| Testability & Dependency Injection Decoupling | **${shieldReport.craftProfile.dimensions.testabilityScore}/100** | Prod Files: ${shieldReport.craftProfile.metrics.productionCodeFiles} / Tests: ${shieldReport.craftProfile.metrics.testFiles} (Ratio: ${shieldReport.craftProfile.metrics.testToCodeRatio}) · Coupled I/O in Algo: ${shieldReport.craftProfile.metrics.coupledIoInAlgorithmicFiles} |`,
-    isJa
-      ? `| 決定論性・境界制御 (Determinism & Bounds) | **${shieldReport.craftProfile.dimensions.determinismScore}/100** | 非注入クロック/PRNG状態: ${shieldReport.craftProfile.metrics.uninjectedNonDeterminismFiles} 件 · 巨大Godモジュール: ${shieldReport.craftProfile.metrics.oversizedGodModules} 件 |`
-      : `| Determinism & Resource Bounds | **${shieldReport.craftProfile.dimensions.determinismScore}/100** | Uninjected Clock/PRNG Files: ${shieldReport.craftProfile.metrics.uninjectedNonDeterminismFiles} · Untested God-Modules: ${shieldReport.craftProfile.metrics.oversizedGodModules} |`,
-    isJa
-      ? `| セキュリティ信頼境界 (Security Boundary) | **${shieldReport.craftProfile.dimensions.securityBoundaryScore}/100** | 4-Stack ゼロトラスト境界防御スコア連動 |`
-      : `| Security & Trust Boundary Isolation | **${shieldReport.craftProfile.dimensions.securityBoundaryScore}/100** | Coupled with 4-Stack Zero-Trust Boundary Posture |`,
-    '',
-    ...(shieldReport.craftProfile.untestableHotspots.length > 0
-      ? [
-          isJa
-            ? '#### Untestable Code / 非対称結合ホットスポット (`LNG-CRAFT-001..003`)'
-            : '#### Untestable Code & Asymmetry Hotspots (`LNG-CRAFT-001..003`)',
-          ...shieldReport.craftProfile.untestableHotspots.flatMap((h) => [
-            `- **[\`${h.ruleId}\`]** \`${h.filePath}:${h.line}\` — **${h.title}**`,
-            `  - ${h.asymmetrySignal}`,
-            `  - *Refactoring*: ${h.refactoringPatch}`,
-          ]),
-          '',
-        ]
-      : []),
-    isJa ? '### 4-Stack コードレベル優先指摘一覧' : '### 4-Stack Code-Level Prioritized Findings',
-  ];
-
-  if (shieldReport.findings.length === 0) {
-    sectionLines.push(
-      isJa
-        ? '4技術スタック全体で重大な静的コード露出は検出されませんでした。'
-        : 'No static code exposures were detected across the 4 technology stacks.',
-    );
-  } else {
-    for (const f of shieldReport.findings.slice(0, 25)) {
-      sectionLines.push(
-        `- **[${f.severity.toUpperCase()}]** \`${f.filePath}:${f.line}\` — **${f.title}** (\`${f.ruleId}\` · *${f.stride}* · *${f.cwe}* · *${f.owaspAsvs}*)`,
-        `  - ${f.rootCause}`,
-      );
-    }
-  }
-
-  sectionLines.push(
-    '',
-    isJa
-      ? '### AI エージェント用・第一原理修正プロンプト'
-      : '### AI Agent First-Principles Remediation Prompt',
-    '```text',
-    shieldReport.remediationPrompt,
-    '```',
-  );
-
-  return `${sectionLines.join('\n')}\n`;
 }
 
 function parseCliArgs(args: readonly string[]): ParsedCliOptions {
@@ -408,12 +289,15 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
       });
 
       if (parsed.emitBlueprint) {
-        const graph = scanDirectory(canonicalTarget);
+        const graph = scanDirectory(
+          canonicalTarget,
+          canonicalTarget === PROJECT_ROOT ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
+        );
         const remediations = parsed.emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, parsed.lang, parsed.audience, {
           shieldReport: report,
         });
-        out(formatUnifiedBlueprintAndShield(blueprintMarkdown, report, parsed.lang));
+        out(formatUnifiedBlueprint(blueprintMarkdown, report, parsed.lang));
       } else if (parsed.emitSarif) {
         const sarif = buildSarifReport(report);
         out(`${JSON.stringify(sarif, null, 2)}\n`);

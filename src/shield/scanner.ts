@@ -1269,6 +1269,12 @@ function detectVerifiedControls(
     verified['flutter-firebase'].add('App Check / Hardware Keystore Storage');
   }
   if (
+    (relPath.endsWith('.gql') || relPath.endsWith('.graphql')) &&
+    /@auth\s*\(\s*level\s*:\s*(?:USER|USER_ANON|USER_EMAIL_VERIFIED|NO_ACCESS)\b/.test(content)
+  ) {
+    verified['flutter-firebase'].add('Firebase Data Connect @auth Guard');
+  }
+  if (
     (relPath.endsWith('Dockerfile') || relPath.includes('Dockerfile.')) &&
     /^USER\s+(?!root\b|0\b)\S+/m.test(content)
   ) {
@@ -1561,6 +1567,8 @@ const DOC_OR_CONFIG_EXTS = new Set([
   '.xml',
   '.plist',
   '.rules',
+  '.gql',
+  '.graphql',
   '.tf',
   '.tfvars',
 ]);

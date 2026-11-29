@@ -28,7 +28,7 @@ const MAX_RECORDS = 10_000;
 const federated = /^principal(?:Set)?:\/\//;
 const defaultAccount = /^(?:[^@]+-compute@developer\.gserviceaccount\.com|[^@]+@appspot\.gserviceaccount\.com)$/;
 const credentialMethod = /(?:^|\.)(?:GenerateAccessToken|GenerateIdToken|SignBlob|SignJwt)$/;
-const sensitiveMethod = /(?:^|\.)(?:AccessSecretVersion|ExportDocuments|GetDocument|RunQuery|BatchGetDocuments|ReadRows)$|(?:^|\.)storage\.objects\.(?:get|list)$|(?:^|\.)(?:JobService\.InsertJob|TableDataService\.List)$/;
+const sensitiveMethod = /(?:^|\.)(?:AccessSecretVersion|ExportDocuments|GetDocument|RunQuery|BatchGetDocuments|ReadRows|Predict|RawPredict|GenerateContent|StreamGenerateContent|Decrypt|AsymmetricDecrypt|ExecuteSql|ExecuteStreamingSql|StreamingRead)$|(?:^|\.)storage\.objects\.(?:get|list)$|(?:^|\.)(?:JobService\.InsertJob|TableDataService\.List)$/;
 
 function object(value: unknown): value is RecordValue {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

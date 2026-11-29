@@ -32,6 +32,13 @@
   const portfolioSection = /** @type {HTMLElement} */ (document.getElementById('portfolio-section'));
   const portfolioKpis = /** @type {HTMLElement} */ (document.getElementById('portfolio-kpis'));
   const portfolioTbody = /** @type {HTMLElement} */ (document.getElementById('portfolio-tbody'));
+  const cloudGradeBadge = /** @type {HTMLElement | null} */ (document.getElementById('cloud-grade-badge'));
+  const consultingKpis = /** @type {HTMLElement | null} */ (document.getElementById('consulting-kpis'));
+  const consultingPillars = /** @type {HTMLElement | null} */ (document.getElementById('consulting-pillars'));
+  const attackPathList = /** @type {HTMLElement | null} */ (document.getElementById('attack-path-list'));
+  const craftArchetypeBadge = /** @type {HTMLElement | null} */ (document.getElementById('craft-archetype-badge'));
+  const craftSummaryText = /** @type {HTMLElement | null} */ (document.getElementById('craft-summary-text'));
+  const craftMeters = /** @type {HTMLElement | null} */ (document.getElementById('craft-meters'));
 
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('patch-dialog'));
   const dialogMetaKicker = /** @type {HTMLElement} */ (document.getElementById('dialog-meta-kicker'));
@@ -116,6 +123,140 @@
   }
 
   /**
+   * @returns {'enterprise' | 'municipal' | 'sme'}
+   */
+  function getSelectedAudience() {
+    const checked = /** @type {HTMLInputElement | null} */ (
+      document.querySelector('input[name="audience"]:checked')
+    );
+    const val = checked ? checked.value : 'enterprise';
+    return val === 'municipal' || val === 'sme' ? val : 'enterprise';
+  }
+
+  /**
+   * @param {any} consultingSummary
+   */
+  function renderConsultingPosture(consultingSummary) {
+    if (!cloudGradeBadge || !consultingKpis || !consultingPillars || !attackPathList) return;
+    clearChildren(consultingKpis);
+    clearChildren(consultingPillars);
+    clearChildren(attackPathList);
+
+    if (!consultingSummary) {
+      cloudGradeBadge.textContent = 'UNSCOPED';
+      cloudGradeBadge.className = 'pill pill-blue';
+      attackPathList.appendChild(el('li', 'attack-path-item', 'L0 クラウド解析サマリーはまだ利用できません。'));
+      return;
+    }
+
+    const audience = getSelectedAudience();
+    const wbs = consultingSummary.wbsByAudience?.[audience] ?? consultingSummary.wbsByAudience?.enterprise;
+    const isUnscoped = consultingSummary.cloudScanStatus === 'UNSCOPED';
+    const scoreText =
+      consultingSummary.cloudMaturityScore !== null
+        ? `Cloud ${consultingSummary.cloudMaturityScore}/100 (Grade ${consultingSummary.cloudGrade})`
+        : 'Cloud UNSCOPED (IaC未検出)';
+    cloudGradeBadge.textContent = scoreText;
+    cloudGradeBadge.className =
+      consultingSummary.cloudBlockerCount > 0 || consultingSummary.attackPathsCount > 0
+        ? 'pill pill-crimson'
+        : isUnscoped
+          ? 'pill pill-blue'
+          : 'pill pill-emerald';
+
+    if (wbs) {
+      consultingKpis.appendChild(
+        el(
+          'span',
+          'telemetry-item telemetry-delta-up',
+          `外部コンサル代替効果 (${audience.toUpperCase()}): ¥${Number(wbs.totalJpy).toLocaleString('en-US')} / $${Number(wbs.totalUsd).toLocaleString('en-US')} (${Number(wbs.totalHours).toFixed(1)}h · ${wbs.workstreamCount}工程)`,
+        ),
+      );
+    }
+    consultingKpis.appendChild(
+      el(
+        'span',
+        'telemetry-item',
+        `L0クラウド指摘: ${consultingSummary.cloudFindingsCount}件 (B:${consultingSummary.cloudBlockerCount} / H:${consultingSummary.cloudHighCount} / M:${consultingSummary.cloudMediumCount})`,
+      ),
+    );
+    consultingKpis.appendChild(
+      el('span', 'telemetry-item', `到達可能な攻撃経路: ${consultingSummary.attackPathsCount}本`),
+    );
+
+    if (Array.isArray(consultingSummary.pillarScores)) {
+      for (const p of consultingSummary.pillarScores) {
+        const cls =
+          p.score === null
+            ? 'pill pill-blue'
+            : p.score >= 85
+              ? 'pill pill-emerald'
+              : p.score >= 60
+                ? 'pill pill-amber'
+                : 'pill pill-crimson';
+        const val = p.score === null ? 'N/A' : `${p.score} (${p.grade})`;
+        consultingPillars.appendChild(el('span', cls, `${p.labelJa}: ${val}`));
+      }
+    }
+
+    if (Array.isArray(consultingSummary.topAttackPaths) && consultingSummary.topAttackPaths.length > 0) {
+      for (const ap of consultingSummary.topAttackPaths) {
+        const li = el(
+          'li',
+          ap.severity === 'blocker' || ap.severity === 'high' ? 'attack-path-item exposed' : 'attack-path-item',
+          `[${String(ap.severity).toUpperCase()} · ${ap.confidence === 'confirmed' ? '確定' : '潜在'}] ${ap.description}`,
+        );
+        attackPathList.appendChild(li);
+      }
+    } else {
+      attackPathList.appendChild(
+        el(
+          'li',
+          'attack-path-item',
+          isUnscoped
+            ? 'IaC / Terraform / Rules / IAM JSON が未提出のため L0 攻撃経路は未評価です（4-Stack コード監査は実行済み）。'
+            : '✓ 解析対象 IaC / Rules 内に到達可能なクロス境界攻撃経路は検出されませんでした。',
+        ),
+      );
+    }
+  }
+
+  /**
+   * @param {any} craftProfile
+   */
+  function renderCraftPosture(craftProfile) {
+    if (!craftArchetypeBadge || !craftSummaryText || !craftMeters) return;
+    clearChildren(craftMeters);
+    if (!craftProfile) return;
+
+    craftArchetypeBadge.textContent = craftProfile.archetypeLabel || craftProfile.archetypeId;
+    craftArchetypeBadge.className =
+      craftProfile.archetypeId === 'SOVEREIGN_ARCHITECT' || craftProfile.archetypeId === 'BALANCED_PRODUCTION_ENGINEER'
+        ? 'pill pill-emerald'
+        : craftProfile.archetypeId === 'UNSCOPED_NO_SOURCE_CODE'
+          ? 'pill pill-blue'
+          : 'pill pill-amber';
+    craftSummaryText.textContent = craftProfile.diagnosisSummary;
+
+    const d = craftProfile.dimensions || {};
+    const m = craftProfile.metrics || {};
+    const rows = [
+      ['アルゴリズム・暗号深度', Number(d.algorithmicDepthScore ?? 0), `信号 ${m.algorithmicSignalCount ?? 0}件`],
+      ['テスタビリティ・DI疎結合', Number(d.testabilityScore ?? 0), `本番${m.productionCodeFiles ?? 0} / テスト${m.testFiles ?? 0}`],
+      ['決定論性・境界制御', Number(d.determinismScore ?? 0), `God ${m.oversizedGodModules ?? 0}件`],
+      ['セキュリティ信頼境界', Number(d.securityBoundaryScore ?? 0), `I/O密結合 ${m.coupledIoInAlgorithmicFiles ?? 0}件`],
+    ];
+    for (const [label, score, note] of rows) {
+      const row = el('div', 'craft-meter-row');
+      row.appendChild(el('span', 'craft-meter-label', String(label)));
+      const fillClass = Number(score) >= 75 ? 'fill-emerald' : Number(score) >= 50 ? 'fill-blue' : 'fill-crimson';
+      row.appendChild(createMeter(Number(score), fillClass));
+      row.appendChild(el('span', 'craft-meter-note', String(note)));
+      craftMeters.appendChild(row);
+    }
+  }
+
+  /**
    * @param {any} report
    */
   function renderReport(report) {
@@ -196,6 +337,8 @@
     }
 
     renderStackCards(report.stackSummaries);
+    renderConsultingPosture(report.consultingSummary);
+    renderCraftPosture(report.craftProfile);
     renderTrustGraphSvg(report.trustGraph);
     renderRoadmap(report.priorityRoadmap);
     renderStrideTable(report.strideMatrix);
@@ -773,66 +916,55 @@
     });
   }
 
-  // Export Markdown Hardening Plan
+  // Reactive consulting WBS preview when switching audience radio buttons
+  document.querySelectorAll('input[name="audience"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (latestReport?.consultingSummary) {
+        renderConsultingPosture(latestReport.consultingSummary);
+      }
+    });
+  });
+
+  // Export Full Unified Consulting Blueprint Markdown via canonical server synthesizer
   const exportBtn = document.getElementById('export-md-btn');
   if (exportBtn) {
-    exportBtn.addEventListener('click', () => {
+    exportBtn.addEventListener('click', async () => {
       if (!latestReport) return;
-      const lines = [
-        `# LONGINUS Defensive Posture Report — ${latestReport.repoName}`,
-        '',
-        `- **Audited At**: ${latestReport.auditedAt}`,
-        `- **Target Path**: \`${latestReport.targetPath}\``,
-        `- **Overall Defense Score**: **${latestReport.overallDefenseScore} / 100**`,
-        `- **Scanned Files**: ${latestReport.scannedFiles} (Redacted Secrets Protected: ${latestReport.redactedSecretsCount})`,
-        '',
-        '## Executive Preventive Summary',
-        latestReport.executiveSummary,
-        '',
-        '## STRIDE Threat Exposure Matrix',
-        '| Category | Exposure | Readiness | Primary Defense |',
-        '|---|---:|---:|---|',
-        ...latestReport.strideMatrix.map(
-          /** @param {any} s */ (s) =>
-            `| ${s.category} | ${s.exposureScore}% | ${s.readinessScore}% | ${s.primaryDefense} |`,
-        ),
-        '',
-        '## Actionable Defensive Patches',
-        ...latestReport.findings.flatMap(
-          /** @param {any} f */ (f) => [
-            `### [${f.ruleId}] ${f.title} (${f.severity.toUpperCase()})`,
-            `- **File**: \`${f.filePath}:${f.line}\` | **STRIDE**: ${f.stride} | **CWE**: ${f.cwe}`,
-            `- **Root Cause**: ${f.rootCause}`,
-            '```',
-            f.defensivePatch,
-            '```',
-            '',
-          ],
-        ),
-        ...(latestReport.destructionCertificate
-          ? [
-              '## DoD 5220.22-M 3-Pass Sanitization & ECDSA P-256 Signed Certificate of Data Destruction',
-              `- **Certificate ID**: \`${latestReport.destructionCertificate.certificateId}\` (${latestReport.destructionCertificate.issuedAt})`,
-              `- **Target Repository Protection**: \`${latestReport.destructionCertificate.targetReadOnlyMode}\``,
-              `- **Ephemeral Vault & Encryption**: \`ACL ${latestReport.destructionCertificate.ephemeralVaultAcl}\` + \`${latestReport.destructionCertificate.encryptionStandard}\` (SHA-256: \`${latestReport.destructionCertificate.fernetCiphertextSha256}\`)`,
-              `- **Sanitization Standard**: \`${latestReport.destructionCertificate.sanitizationStandard}\` (${latestReport.destructionCertificate.passesCompleted} passes completed • ${latestReport.destructionCertificate.totalBytesOverwritten} total bytes overwritten • Pass-3 SHA-256: \`${latestReport.destructionCertificate.pass3OverwriteSha256}\`)`,
-              `- **Signature Algorithm**: \`${latestReport.destructionCertificate.signatureAlgorithm}\` (Verification Status: \`${latestReport.destructionCertificate.verified ? 'VERIFIED' : 'FAILED'}\`)`,
-              `- **Public Key Fingerprint (SPKI SHA-256)**: \`${latestReport.destructionCertificate.publicKeyFingerprintSha256}\``,
-              `- **ECDSA P-256 Digital Signature (Base64URL)**: \`${latestReport.destructionCertificate.signatureBase64Url}\``,
-              '',
-            ]
-          : []),
-      ];
-
-      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `longinus-defense-report-${latestReport.repoName}.md`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const audience = getSelectedAudience();
+      setStatus(`コンサルティング設計書 (${audience.toUpperCase()}) を生成中...`, false);
+      try {
+        const res = await fetch('/api/blueprint', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Longinus-Csrf': csrfToken,
+          },
+          body: JSON.stringify({
+            targetPath: latestReport.targetPath,
+            audience,
+            lang: 'ja',
+            emitPatch: true,
+            excludeFixtures: latestExcludeFixtures,
+          }),
+        });
+        if (!res.ok) {
+          setStatus('エラー: コンサルティング設計書の生成に失敗しました。', true);
+          return;
+        }
+        const blueprintText = await res.text();
+        const blob = new Blob([blueprintText], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `longinus-consulting-blueprint-${latestReport.repoName}-${audience}.md`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setStatus(`コンサルティング設計書 (.md) を出力しました (${latestReport.repoName} • ${audience.toUpperCase()})`, false);
+      } catch (err) {
+        setStatus(`通信エラー: ${err instanceof Error ? err.message : String(err)}`, true);
+      }
     });
   }
 

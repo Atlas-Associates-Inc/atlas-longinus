@@ -80,6 +80,14 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `src/server.ts`, `public/app.js`, `public/styles.css`, `test/scanner.test.ts`
   - 内容: サーバー起動時に固定された親ワークスペース直下リポジトリを完全読取専用・0トークンで一括診断する `/api/portfolio`（`Host` + `Origin` + `Sec-Fetch-Site` + `X-Longinus-Csrf` 保護・コード抜粋ゼロ）と、LVMH Quiet Luxury コンテナクエリ対応比較表・1クリック詳細ドリルダウン・SARIF ダウンロード・再監査時の前回比スコアデルタ表示、および回帰テスト一式を実装する。
   - やらないこと: 任意親ディレクトリの外部指定受付（ディレクトリ列挙オラクル化防止）や `innerHTML` の使用。
+- [x] **Task-9: 公式最新 GCP/Firebase/Gemini API 仕様整合・CISO コンサル設計書高度化・高速化最適化**
+  - 対象ファイル: `src/shield/geminiAnalyzer.ts`, `src/shield/redactor.ts`, `src/shield/rules.ts`, `src/shield/scanner.ts`, `src/shield/sarif.ts`, `src/shield/cli.ts`, `src/graph/gcp-iam-parser.ts`, `src/graph/audit-log-parser.ts`, `src/graph/attack-graph.ts`, `src/report/remediation.ts`, `src/report/formatter.ts`, `test/scanner.test.ts`, `test/graph.test.ts`, `test/cli.test.ts`
+  - 内容: Gemini Interactions API (`Api-Revision: 2026-05-20` の `steps` 配列) 正式対応、`redactor.ts` 高速プリフィルタ最適化、2026 公式 Google Cloud L0 ルール 7 種（Model Armor・VPC-SC・Org Policy・Binary Authorization・UBLA/PAP・Vertex Endpoint・静的SA鍵）・Data Connect `@auth` 検出（`LNG-FB-006`）・監査ログ拡張、自己診断 Blueprint 改善、および公式2026リファレンスアーキテクチャ設計書拡張を実施する。
+  - やらないこと: 外部 npm 依存追加、`test/fixtures` の破壊的変更、無承認の `git commit` / `push`。
+- [x] **Task-10: ダッシュボード×コンサル設計書統合・GCP CIS/SCC 境界拡張・Mermaid トポロジー図・Visual Gate 検証**
+  - 対象ファイル: `src/graph/gcp-iam-parser.ts`, `src/report/remediation.ts`, `src/report/formatter.ts`, `src/shield/cli.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/rules.ts`, `src/shield/server.ts`, `public/app.js`, `public/styles.css`, `test/graph.test.ts`, `test/cli.test.ts`, `test/scanner.test.ts`
+  - 内容: L0 コンサル成熟度・攻撃経路・WBS ROI・`LNG-CRAFT` の Web ダッシュボード統合と Zero-Trust `/api/blueprint` 実装、GCP ファイアウォール/VM/KMS 90日ローテーション/Cloud Run 平文シークレット/WORM監査バケット/Cloud Armor WAF/SQL SSL_NOT_ENFORCED 追加、Mermaid `flowchart LR` トポロジー図生成、JS Import 高速ガード、および `pixel-visual-gate` 全通過を実施する。
+  - やらないこと: `innerHTML` の使用、外部 npm 依存の追加、無承認の `git commit` / `push`。
 
 ---
 

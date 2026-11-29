@@ -3,6 +3,8 @@ import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { executeEphemeralFernetDoDCycle } from '../airlock/destruction-certificate.ts';
+import { scanDirectory } from '../graph/attack-graph.ts';
+import { summarizeGraphForConsulting } from '../report/formatter.ts';
 import {
   DEFENSIVE_PATCH_TEMPLATES,
   type DefensivePatchTemplateId,
@@ -94,13 +96,13 @@ const STRIDE_RISK_IDS = Object.keys(STRIDE_RISK_CATALOG) as [
 ];
 
 export const STRIDE_DEFENSE_CATALOG = Object.freeze({
-  DEF_STRICT_ORIGIN_CSRF_APPCHECK: 'Strict Origin + Sec-Fetch-Site + 暗号学的 CSRF トークン + App Check 強制',
+  DEF_STRICT_ORIGIN_CSRF_APPCHECK: 'Strict Origin + Sec-Fetch-Site + 暗号学的 CSRF トークン + App Check / Data Connect @auth 強制',
   DEF_TRUSTED_TYPES_AND_SCHEMA_ALLOWLIST: 'Per-request CSP Nonce + Trusted Types および Firestore hasOnly スキーマ制限',
-  DEF_IMMUTABLE_AUDIT_LOGGING: '改ざん耐性のある Cloud Audit Logs とリクエスト単位の相関 ID 記録',
-  DEF_VAULT_ROTATION_AND_KEYSTORE: 'Secret Manager 実行時注入、ローカル自動マスク、TLS 1.3 + Keychain/Keystore 保護',
-  DEF_READ_HEADER_TIMEOUT_AND_WAF: 'ReadHeaderTimeout 明示設定、リクエスト上限、Cloud Armor レート制限',
-  DEF_NONROOT_EXECFILE_DENY_DEFAULT: 'Distroless nonroot 実行、Deny-by-Default 認可、shell=false 固定配列実行',
-  DEF_SHA_PINNED_LOCKFILE_CI: '40桁フルコミット SHA 固定と frozen-lockfile CI ゲート強制',
+  DEF_IMMUTABLE_AUDIT_LOGGING: '改ざん耐性のある Cloud Audit Logs (WORM) と VPC Service Controls 相関追跡',
+  DEF_VAULT_ROTATION_AND_KEYSTORE: 'Secret Manager 実行時注入・CMEK (Cloud KMS HSM)・TLS 1.3 + Keychain/Keystore 保護',
+  DEF_READ_HEADER_TIMEOUT_AND_WAF: 'ReadHeaderTimeout 明示設定・Cloud Armor WAF・Model Armor Prompt Inspection',
+  DEF_NONROOT_EXECFILE_DENY_DEFAULT: 'Distroless nonroot + Binary Authorization 署名強制・Deny-by-Default 認可・shell=false 固定配列実行',
+  DEF_SHA_PINNED_LOCKFILE_CI: '40桁フルコミット SHA 固定・WIF リポジトリ固定・frozen-lockfile CI ゲート強制',
 } as const);
 
 export type StrideDefenseCatalogId = keyof typeof STRIDE_DEFENSE_CATALOG;
@@ -147,16 +149,16 @@ export const ROADMAP_PLAYBOOK_CATALOG = Object.freeze({
       'eval / shell=True / 安全でない load を廃止し、execFile 固定配列と Zod / SafeLoader 検証へ置換する。',
   },
   PLAYBOOK_CLOUD_PERIMETER_NONROOT: {
-    title: '非 root コンテナ化・IAM 内部化・タイムアウト保護',
-    impact: 'コンテナ侵害時の権限拡大防止と接続・課金枯渇（DoS）の抑制',
+    title: '非 root コンテナ化・VPC-SC / Model Armor・タイムアウト保護',
+    impact: 'コンテナ侵害時の権限拡大防止とプロンプト注入・データ境界外流出・課金枯渇（DoS）の抑制',
     action:
-      'Distroless nonroot USER 指定、allUsers 削除、および HTTP ReadHeaderTimeout / ボディ上限設定を徹底する。',
+      'Distroless nonroot + Binary Authorization、allUsers 削除と VPC-SC / Model Armor、HTTP ReadHeaderTimeout / max_instance_count を徹底する。',
   },
   PLAYBOOK_SUPPLY_CHAIN_SHA_PIN: {
-    title: 'CI/CD 40桁 SHA 固定とロックファイル不変検証',
-    impact: 'サードパーティ依存・ワークフロー経由のサプライチェーン汚染防止',
+    title: 'CI/CD 40桁 SHA 固定・WIF 条件制限・ロックファイル不変検証',
+    impact: 'サードパーティ依存・ワークフロー経由のサプライチェーン汚染と静的 SA 鍵漏洩の根絶',
     action:
-      'GitHub Actions の pull_request_target を排除してフルコミット SHA に固定し、frozen-lockfile ビルドを強制する。',
+      'GitHub Actions の pull_request_target を排除してフルコミット SHA に固定し、WIF 条件ピン留めと frozen-lockfile ビルドを強制する。',
   },
 } as const);
 
@@ -213,13 +215,13 @@ export const ARCHITECTURAL_FINDING_CATALOG = Object.freeze({
       'badCertificateCallback と平文トークン保存が 0 件であり、Keychain/Keystore 経由のみであることを確認。',
   },
   ARCH_CLOUD_PERIMETER_AND_NONROOT: {
-    title: 'クラウド実行境界における最小権限 IAM・非 root 稼働・タイムアウト防御',
+    title: 'クラウド実行境界における最小権限 IAM・VPC-SC・非 root 稼働・Model Armor 防御',
     cwe: 'CWE-250',
-    owaspAsvs: 'V14.2.1 Container & Cloud Perimeter Hardening',
+    owaspAsvs: 'V14.2.1 Container, AI & Cloud Perimeter Hardening',
     rootCause:
-      'root コンテナや未認証公開エンドポイント、無制限のヘッダ読取待機が重なると、侵害時の影響拡大および低帯域接続枯渇・課金攻撃に晒されます。',
+      'root コンテナや未認証公開エンドポイント、VPC Service Controls / Model Armor 不在、無制限のヘッダ読取待機が重なると、侵害時の影響拡大およびプロンプト注入・接続枯渇・課金攻撃に晒されます。',
     verificationHint:
-      'Dockerfile の非 root USER、IAM の allUsers 不在、および HTTP ReadHeaderTimeout 設定を確認。',
+      'Dockerfile の非 root USER + Binary Authorization、IAM の allUsers 不在、VPC-SC / Model Armor 設定、HTTP ReadHeaderTimeout を確認。',
   },
   ARCH_SECRET_SEGREGATION_AND_CI_PINNING: {
     title: '機密ライフサイクル分離と CI/CD サプライチェーン不変固定',
@@ -929,6 +931,124 @@ export function buildRemediationPrompt(params: {
   return redactSecrets(lines.join('\n')).redactedText;
 }
 
+const MAX_INTERACTION_RESPONSE_BYTES = 128 * 1024;
+const UNACCEPTABLE_INTERACTION_STATUSES = new Set([
+  'incomplete',
+  'requires_action',
+  'failed',
+  'cancelled',
+]);
+
+/**
+ * Extracts structured model text from Gemini Interactions API responses (`Api-Revision: 2026-05-20`
+ * REST `steps` array as well as SDK `.output_text` or legacy `outputs`), failing closed on tool calls
+ * or non-terminal statuses.
+ */
+export function extractInteractionModelOutputText(payload: unknown): string {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new ClosedSchemaValidationError('Invalid Gemini Interactions response envelope.');
+  }
+  const rec = payload as Record<string, unknown>;
+  const status = rec['status'];
+  if (typeof status === 'string' && UNACCEPTABLE_INTERACTION_STATUSES.has(status.toLowerCase())) {
+    throw new ClosedSchemaValidationError(`Gemini Interactions status did not complete: ${status}`);
+  }
+
+  if (Array.isArray(rec['steps'])) {
+    const texts: string[] = [];
+    for (const rawStep of rec['steps']) {
+      if (typeof rawStep !== 'object' || rawStep === null || Array.isArray(rawStep)) {
+        throw new ClosedSchemaValidationError('Invalid step entry in Gemini Interactions response.');
+      }
+      const step = rawStep as Record<string, unknown>;
+      const stepType = step['type'];
+      if (stepType === 'function_call' || stepType === 'tool_call') {
+        throw new ClosedSchemaValidationError('Unexpected tool/function call in read-only audit.');
+      }
+      if (stepType === 'thought') continue;
+      if (stepType === 'model_output') {
+        const content = step['content'];
+        if (!Array.isArray(content)) continue;
+        for (const rawItem of content) {
+          if (typeof rawItem !== 'object' || rawItem === null || Array.isArray(rawItem)) {
+            throw new ClosedSchemaValidationError('Invalid content entry in model_output step.');
+          }
+          const item = rawItem as Record<string, unknown>;
+          if (item['type'] === 'function_call' || item['type'] === 'tool_call') {
+            throw new ClosedSchemaValidationError('Unexpected function call inside model_output content.');
+          }
+          if (item['type'] === 'text' && typeof item['text'] === 'string' && item['text'].length > 0) {
+            texts.push(item['text']);
+          }
+        }
+      }
+    }
+    const joined = texts.join('');
+    if (joined.trim().length > 0) {
+      return joined;
+    }
+  }
+
+  const outputText = rec['output_text'];
+  if (typeof outputText === 'string' && outputText.trim().length > 0) {
+    return outputText;
+  }
+
+  if (Array.isArray(rec['outputs'])) {
+    const texts: string[] = [];
+    for (const rawOut of rec['outputs']) {
+      if (typeof rawOut !== 'object' || rawOut === null || Array.isArray(rawOut)) continue;
+      const out = rawOut as Record<string, unknown>;
+      if (out['type'] === 'function_call' || out['type'] === 'tool_call') {
+        throw new ClosedSchemaValidationError('Unexpected function call in legacy outputs array.');
+      }
+      if (out['type'] === 'thought') continue;
+      if (out['type'] === 'text' && typeof out['text'] === 'string' && out['text'].length > 0) {
+        texts.push(out['text']);
+      }
+    }
+    const joined = texts.join('');
+    if (joined.trim().length > 0) {
+      return joined;
+    }
+  }
+
+  throw new ClosedSchemaValidationError('Empty structured output in Gemini Interactions response.');
+}
+
+async function readBoundedInteractionJson(
+  res: Response,
+  maxBytes = MAX_INTERACTION_RESPONSE_BYTES,
+): Promise<unknown> {
+  const declared = res.headers.get('content-length');
+  if (declared && (!/^\d+$/.test(declared.trim()) || Number(declared.trim()) > maxBytes)) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ClosedSchemaValidationError('Gemini Interactions response exceeded Content-Length ceiling.');
+  }
+  if (!res.body) {
+    throw new ClosedSchemaValidationError('Gemini Interactions response had an empty body.');
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ClosedSchemaValidationError('Gemini Interactions streamed body exceeded byte ceiling.');
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  return JSON.parse(text) as unknown;
+}
+
 export async function executeDefensiveAudit(params: {
   targetPath: string;
   mode: AnalysisMode;
@@ -977,6 +1097,8 @@ export async function executeDefensiveAudit(params: {
 
         const apiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
           method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
           headers: {
             'Content-Type': 'application/json',
             'Api-Revision': '2026-05-20',
@@ -998,13 +1120,11 @@ export async function executeDefensiveAudit(params: {
           }),
         });
         if (!apiRes.ok) {
+          await apiRes.body?.cancel().catch(() => undefined);
           throw Object.assign(new Error('Gemini HTTP status error'), { status: apiRes.status });
         }
-        const interaction = (await apiRes.json()) as { output_text?: string };
-        const rawJson = interaction.output_text;
-        if (!rawJson) {
-          throw new Error('Empty structured output');
-        }
+        const interactionPayload = await readBoundedInteractionJson(apiRes);
+        const rawJson = extractInteractionModelOutputText(interactionPayload);
 
         const criticalCount = scan.findings.filter((f) => f.severity === 'critical').length;
         const highCount = scan.findings.filter((f) => f.severity === 'high').length;
@@ -1087,6 +1207,19 @@ export async function executeDefensiveAudit(params: {
   }
   if (geminiFallbackReason !== undefined) {
     report.geminiFallbackReason = geminiFallbackReason;
+  }
+
+  try {
+    const excludeTopDirs = params.excludeRelativePrefixes?.length
+      ? new Set([...params.excludeRelativePrefixes, 'fixtures'])
+      : undefined;
+    const cloudGraph = scanDirectory(
+      scan.canonicalRoot,
+      excludeTopDirs ? { excludeTopDirs } : undefined,
+    );
+    report.consultingSummary = summarizeGraphForConsulting(cloudGraph, report);
+  } catch {
+    // Preserve defensive Shield report even if optional L0 graph summary encounters non-standard layouts.
   }
 
   return report;

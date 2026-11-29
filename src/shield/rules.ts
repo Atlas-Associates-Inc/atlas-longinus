@@ -168,6 +168,13 @@ function extractIdentifiersFromBinding(binding: string): string[] {
  * edges from a single JS/TS file for 1-to-2 hop verification without loading external packages.
  */
 export function parseLocalJsImports(redactedContent: string): JsLocalImportEdge[] {
+  if (
+    !redactedContent.includes('import') &&
+    !redactedContent.includes('require') &&
+    !redactedContent.includes('export')
+  ) {
+    return [];
+  }
   const stripped = redactedContent
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/^[ \t]*\/\/.*$/gm, '');
@@ -331,7 +338,7 @@ function extractLocalSymbolBody(lines: readonly string[], symbolName: string): s
 }
 
 const AUTH_OR_APPCHECK_PROOF_RE =
-  /\b(?:verifyIdToken|verifySessionCookie|enforceAppCheck\s*:\s*true|appCheck\s*\(\s*\)\s*\.\s*verifyToken|verifyAppCheck|X-Firebase-AppCheck|timingSafeEqual|createHmac|createVerify|crypto\.verify(?=\s*\()|constructEvent|verifyWebhook|verifyAndDecodeAppleJws|stripe-signature|svix-signature|wellKnown|apple-app-site-association|assetlinks)\b/i;
+  /\b(?:verifyIdToken|verifySessionCookie|enforceAppCheck\s*:\s*true|appCheck\s*\(\s*\)\s*\.\s*verifyToken|verifyAppCheck|X-Firebase-AppCheck|timingSafeEqual|createHmac|createVerify|crypto\.verify(?=\s*\()|constructEvent|verifyWebhook|verifyAndDecodeAppleJws|stripe-signature|svix-signature|wellKnown[A-Za-z0-9_]*|apple-app-site-association|assetlinks)\b/i;
 
 const DB_OR_STORAGE_MUTATION_RE =
   /\b(?:collection|collectionGroup)\s*\([^)]*\)\s*\.\s*add\s*\(|\bdoc\s*\([^)]*\)\s*\.\s*(?:set|update|delete|create)\s*\(|\b(?:db|database|firestore)\s*\.\s*(?:runTransaction|batch)\s*\(|\b(?:tx|transaction|batch)\s*\.\s*(?:set|update|delete|create|commit)\s*\(|\b(?:bucket|storage)\b[\s\S]{0,80}?\.\s*(?:save|upload|delete|createWriteStream)\s*\(/i;
@@ -451,7 +458,7 @@ function shouldPassOnRequest(
   }
 
   const reachableText = stripJsCommentsSimple(
-    [localReachableText, ...importedContents].join('\n'),
+    [headerSlice, localReachableText, ...importedContents].join('\n'),
   );
   const mutationReachableText = stripJsCommentsSimple(
     [localReachableText, ...scopedImportedContents].join('\n'),
@@ -1241,6 +1248,76 @@ const storage = FlutterSecureStorage(
 await storage.write(key: 'session_token', value: token);`,
     verificationHint: 'SharedPreferences への機密キー保存箇所が 0 件であり、FlutterSecureStorage ラッパ経由のみであることを確認。',
   },
+  {
+    ruleId: 'LNG-FB-006',
+    title: 'Firebase Data Connect の未認証 PUBLIC ミューテーションまたは機密クエリ公開',
+    stack: 'flutter-firebase',
+    severity: 'high',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-284',
+    owaspAsvs: 'V4.1.3 Data Connect Operation-Level Access Control',
+    appliesTo: (ctx) => ctx.ext === '.gql' || ctx.ext === '.graphql',
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line, idx, all) => {
+        const cleanLine = line.replace(/#.*$/, '');
+        const opMatch = cleanLine.match(/^\s*(mutation|query)\s+([A-Za-z_][A-Za-z0-9_]*)\b/i);
+        if (!opMatch) return false;
+        const opKind = opMatch[1]!.toLowerCase();
+        const opName = opMatch[2] ?? '';
+        const headerWindow = all
+          .slice(idx, Math.min(all.length, idx + 3))
+          .map((l) => l.replace(/#.*$/, ''))
+          .join('\n');
+        const beforeBody = headerWindow.split('{', 1)[0] ?? headerWindow;
+        if (!/@auth\s*\(\s*level\s*:\s*PUBLIC\b/i.test(beforeBody)) {
+          return false;
+        }
+        if (opKind === 'mutation') {
+          return {
+            severityOverride: 'critical',
+            rootCauseOverride:
+              `Firebase Data Connect ミューテーション \`${opName}\` が \`@auth(level: PUBLIC)\` で未認証公開されており、PostgreSQL (Cloud SQL) データの任意書換え・削除が成立します。`,
+          };
+        }
+        const bodyLines: string[] = [];
+        let depth = 0;
+        let sawOpenBrace = false;
+        for (let j = idx; j < Math.min(all.length, idx + 25); j++) {
+          const raw = (all[j] ?? '').replace(/#.*$/, '');
+          bodyLines.push(raw);
+          for (const ch of raw) {
+            if (ch === '{') {
+              depth += 1;
+              sawOpenBrace = true;
+            } else if (ch === '}' && sawOpenBrace) {
+              depth -= 1;
+              if (depth <= 0) break;
+            }
+          }
+          if (sawOpenBrace && depth <= 0) break;
+        }
+        const opAndBody = bodyLines.join('\n');
+        if (
+          /\b(?:users?|accounts?|profiles?|members?|orders?|payments?|wallets?|invoices?|secrets?|tokens?|sessions?|admins?|audits?|private|dms?|messages?)\b|(?:user|account|profile|member|order|payment|wallet|invoice|secret|token|session|admin|audit|private|message)/i.test(
+            `${opName}\n${opAndBody}`,
+          )
+        ) {
+          return {
+            severityOverride: 'high',
+            rootCauseOverride:
+              `Firebase Data Connect の機密系クエリ \`${opName}\` が \`@auth(level: PUBLIC)\` に設定されており、個人情報や認証・課金情報が未認証で取得可能です。`,
+          };
+        }
+        return false;
+      }),
+    rootCause:
+      'Firebase Data Connect の `.gql` オペレーションで `@auth(level: PUBLIC)` をミューテーションや機密テーブル参照に付与すると、App Check・Firebase Auth 境界をバイパスして PostgreSQL / Cloud SQL を直接操作・閲覧されます。',
+    defensivePatch: `# 防御パッチ: @auth(level: USER) + auth.uid 所有者 WHERE/CHECK 制約と App Check 強制を適用
+mutation UpdateProfile($displayName: String!) @auth(level: USER) {
+  user_update(key: { uid_expr: "auth.uid" }, data: { displayName: $displayName })
+}`,
+    verificationHint: 'Data Connect 全 mutation が @auth(level: USER | NO_ACCESS) であり、PUBLIC が公開カタログ query のみであることを確認。',
+  },
 
   // =========================================================================
   // 3. Python / Go / Cloud Run / Docker (python-go-cloud)
@@ -1600,8 +1677,11 @@ export function classifyFileStack(relativePath: string): StackDomain {
   if (
     ext === '.dart' ||
     ext === '.rules' ||
+    ext === '.gql' ||
+    ext === '.graphql' ||
     base === 'pubspec.yaml' ||
     base === 'firebase.json' ||
+    base === 'dataconnect.yaml' ||
     base === 'AndroidManifest.xml' ||
     base === 'Info.plist'
   ) {

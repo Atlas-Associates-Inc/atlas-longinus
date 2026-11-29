@@ -547,16 +547,38 @@ test('WBS consulting estimator scales deterministically across empty, docs-only,
     // Case 5: Audience tier scaling (sme < municipal < enterprise) in EN ($) and JA (¥)
     const smeEn = parseEnSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--audience', 'sme']).stdout);
     const munEn = parseEnSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--audience', 'municipal']).stdout);
-    const entEn = parseEnSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--audience', 'enterprise']).stdout);
+    const entEnStdout = cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--audience', 'enterprise']).stdout;
+    const entEn = parseEnSummary(entEnStdout);
     assert.ok(smeEn.fee < munEn.fee && munEn.fee < entEn.fee, `Expected USD fee ordering sme<municipal<enterprise: ${smeEn.fee}, ${munEn.fee}, ${entEn.fee}`);
 
     const smeJa = parseJaSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--lang', 'ja', '--audience', 'sme']).stdout);
     const munJa = parseJaSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--lang', 'ja', '--audience', 'municipal']).stdout);
-    const entJa = parseJaSummary(cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--lang', 'ja', '--audience', 'enterprise']).stdout);
+    const entJaStdout = cli(['audit', vulnerable, '--format', 'blueprint', '--emit-patch', '--lang', 'ja', '--audience', 'enterprise']).stdout;
+    const entJa = parseJaSummary(entJaStdout);
     assert.ok(smeJa.fee < munJa.fee && munJa.fee < entJa.fee, `Expected JPY fee ordering sme<municipal<enterprise: ${smeJa.fee}, ${munJa.fee}, ${entJa.fee}`);
+
+    // Case 6: 2026 Official Reference Architecture appears cleanly in EN (no ¥) and JA across audience profiles
+    assert.match(entEnStdout, /2026 Official Google Cloud, Firebase & Sovereign AI Reference Architecture/);
+    assert.match(entJaStdout, /公式ベストプラクティス準拠・目標リファレンスアーキテクチャ/);
+    assert.match(entJaStdout, /Model Armor/);
+    assert.match(entJaStdout, /VPC Service Controls/);
+    assert.equal(entEnStdout.includes('¥'), false);
   } finally {
     rmSync(emptyDir, { recursive: true, force: true });
     rmSync(docsDir, { recursive: true, force: true });
     rmSync(codeDir, { recursive: true, force: true });
   }
+});
+
+test('longinus self-blueprint excludes test/fixtures so repository baseline reflects production architecture', () => {
+  const selfBp = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '.', '--blueprint', '--lang', 'ja'], {
+    cwd: root, encoding: 'utf8', timeout: 15_000, maxBuffer: 2 * 1024 * 1024,
+    env: { PATH: process.env.PATH, LANG: 'C' },
+  });
+  assert.ifError(selfBp.error);
+  assert.equal(selfBp.status, 0, selfBp.stderr);
+  assert.equal(selfBp.stdout.includes('fixtures/vulnerable-enterprise'), false);
+  assert.match(selfBp.stdout, /公式ベストプラクティス準拠・目標リファレンスアーキテクチャ/);
+  assert.match(selfBp.stdout, /```mermaid\nflowchart LR/);
+  assert.match(selfBp.stdout, /アプリケーション＆シークレット層 \(4-Stack Shield\):/);
 });

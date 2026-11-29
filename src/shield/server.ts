@@ -4,9 +4,13 @@ import fs from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scanDirectory } from '../graph/attack-graph.ts';
+import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
+import { proposeRemediations } from '../report/remediation.ts';
+import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
 import { executeDefensiveAudit, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { buildSarifReport } from './sarif.ts';
-import { SafeClientError } from './scanner.ts';
+import { resolveSafeTargetDirectory, SafeClientError } from './scanner.ts';
 import type { AnalysisMode } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -92,6 +96,59 @@ const EmptyObjectSchema = {
       return { success: false };
     }
     return { success: true };
+  },
+};
+
+const VALID_AUDIENCES = new Set<ConsultingAudience>(['enterprise', 'municipal', 'sme']);
+const VALID_LANGUAGES = new Set<string>(SUPPORTED_LANGUAGES);
+const ALLOWED_BLUEPRINT_KEYS = new Set(['targetPath', 'audience', 'lang', 'emitPatch', 'excludeFixtures']);
+
+interface ParsedBlueprintRequest {
+  targetPath: string;
+  audience: ConsultingAudience;
+  lang: ReportLanguage;
+  emitPatch: boolean;
+  excludeFixtures: boolean;
+}
+
+const BlueprintRequestSchema = {
+  safeParse(
+    raw: unknown,
+  ): { success: true; data: ParsedBlueprintRequest } | { success: false } {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return { success: false };
+    }
+    const obj = raw as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (!ALLOWED_BLUEPRINT_KEYS.has(k)) return { success: false };
+    }
+    const targetPath = obj['targetPath'];
+    if (typeof targetPath !== 'string' || targetPath.length < 1 || targetPath.length > 1024) {
+      return { success: false };
+    }
+    const rawAudience = obj['audience'] ?? 'enterprise';
+    if (typeof rawAudience !== 'string' || !VALID_AUDIENCES.has(rawAudience as ConsultingAudience)) {
+      return { success: false };
+    }
+    const rawLang = obj['lang'] ?? 'ja';
+    if (typeof rawLang !== 'string' || !VALID_LANGUAGES.has(rawLang)) {
+      return { success: false };
+    }
+    const rawEmitPatch = obj['emitPatch'] ?? true;
+    const rawExcludeFixtures = obj['excludeFixtures'] ?? false;
+    if (typeof rawEmitPatch !== 'boolean' || typeof rawExcludeFixtures !== 'boolean') {
+      return { success: false };
+    }
+    return {
+      success: true,
+      data: {
+        targetPath,
+        audience: rawAudience as ConsultingAudience,
+        lang: rawLang as ReportLanguage,
+        emitPatch: rawEmitPatch,
+        excludeFixtures: rawExcludeFixtures,
+      },
+    };
   },
 };
 
@@ -305,7 +362,7 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
           <button type="button" class="btn btn-outline" id="preset-portfolio-btn">全プロダクト一括監査</button>
           <button type="button" class="btn btn-ghost" id="preset-fixture-btn">4スタック脆弱サンプル検証</button>
           <button type="button" class="btn btn-ghost" id="preset-self-btn">Longinus 自己防御監査</button>
-          <button type="button" class="btn btn-outline" id="export-md-btn">レポート出力 (.md)</button>
+          <button type="button" class="btn btn-outline" id="export-md-btn">コンサル設計書出力 (.md)</button>
           <button type="button" class="btn btn-outline" id="export-sarif-btn">SARIF出力 (.sarif)</button>
         </div>
       </div>
@@ -318,6 +375,8 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
             name="targetPath"
             type="text"
             autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
             spellcheck="false"
             required
             placeholder="/Users/.../your-product-repo"
@@ -343,6 +402,9 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
             name="apiKey"
             type="password"
             autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             placeholder="環境変数設定時は空欄で自動適用"
           />
         </div>
@@ -350,6 +412,24 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
         <div class="field-actions">
           <button type="submit" class="btn btn-primary" id="run-audit-btn">予防脅威シミュレーション実行</button>
         </div>
+
+        <fieldset class="audience-fieldset">
+          <legend>コンサルティング・プロファイル（法規制マッピング・WBS代替ROI・設計書出力に即時反映）</legend>
+          <div class="audience-options">
+            <label class="audience-radio-label" for="aud-enterprise">
+              <input type="radio" id="aud-enterprise" name="audience" value="enterprise" checked />
+              <span>上場・エンタープライズ (SOC2 / ISO27001 / NIST)</span>
+            </label>
+            <label class="audience-radio-label" for="aud-municipal">
+              <input type="radio" id="aud-municipal" name="audience" value="municipal" />
+              <span>地方自治体・ガバクラ (総務省三層の対策 / ISMAP)</span>
+            </label>
+            <label class="audience-radio-label" for="aud-sme">
+              <input type="radio" id="aud-sme" name="audience" value="sme" />
+              <span>中堅・中小企業 (経産省サプライチェーン / IPA / 個情法)</span>
+            </label>
+          </div>
+        </fieldset>
       </form>
 
       <p class="status-banner" id="status-banner" role="status" aria-live="polite"></p>
@@ -402,6 +482,33 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
     </section>
 
     <section class="stack-grid" id="stack-grid" aria-label="4スタック別防御スコア一覧"></section>
+
+    <section class="dual-layout" id="consulting-craft-section" aria-label="L0クラウド攻撃経路と直交エンジニアリングクラフト">
+      <article class="card isolated-region" id="consulting-posture-card" aria-labelledby="consulting-posture-heading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">L0 CLOUD GRAPH &amp; WBS CONSULTING ROI</p>
+            <h2 id="consulting-posture-heading" class="section-title">クラウド成熟度・クロス境界攻撃経路・コンサル代替試算</h2>
+          </div>
+          <span class="pill pill-blue" id="cloud-grade-badge">UNSCOPED</span>
+        </div>
+        <div class="telemetry-strip" id="consulting-kpis"></div>
+        <div class="pillar-pills" id="consulting-pillars"></div>
+        <ul class="attack-path-list" id="attack-path-list"></ul>
+      </article>
+
+      <article class="card isolated-region" id="craft-posture-card" aria-labelledby="craft-posture-heading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">ORTHOGONAL ENGINEERING CRAFT &amp; TESTABILITY</p>
+            <h2 id="craft-posture-heading" class="section-title">直交スキル・設計純度診断 (LNG-CRAFT)</h2>
+          </div>
+          <span class="pill pill-emerald" id="craft-archetype-badge">解析待機中</span>
+        </div>
+        <p class="executive-text" id="craft-summary-text">アルゴリズム深度・DI疎結合・決定論性・境界分離を静的計測します。</p>
+        <div class="craft-meters" id="craft-meters"></div>
+      </article>
+    </section>
 
     <section class="dual-layout">
       <article class="card isolated-region" aria-labelledby="trust-map-heading">
@@ -686,6 +793,43 @@ export function createLonginusServer(options?: LonginusServerOptions): http.Serv
         applyHardenedHeaders(res);
         res.writeHead(200, { 'Content-Type': 'application/sarif+json; charset=utf-8' });
         res.end(JSON.stringify(sarif, null, 2));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/blueprint') {
+        const contentType = req.headers['content-type'] ?? '';
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(res, 415, { error: 'Content-Type must be application/json.' });
+          return;
+        }
+
+        const rawBody = await readJsonBody(req);
+        const parsed = BlueprintRequestSchema.safeParse(rawBody);
+        if (!parsed.success) {
+          sendJson(res, 400, { error: 'コンサルティング設計書出力リクエストの形式が不正です。' });
+          return;
+        }
+
+        const { targetPath, audience, lang, emitPatch, excludeFixtures } = parsed.data;
+        const canonicalTarget = await resolveSafeTargetDirectory(targetPath);
+        const excludeRelativePrefixes = excludeFixtures ? ['test'] : undefined;
+        const report = await executeDefensiveAudit({
+          targetPath: canonicalTarget,
+          mode: 'deterministic',
+          ...(excludeRelativePrefixes ? { excludeRelativePrefixes } : {}),
+        });
+        const graph = scanDirectory(
+          canonicalTarget,
+          excludeFixtures ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
+        );
+        const remediations = emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
+        const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, lang, audience, {
+          shieldReport: report,
+        });
+        const unifiedMarkdown = formatUnifiedBlueprint(blueprintMarkdown, report, lang);
+        applyHardenedHeaders(res);
+        res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+        res.end(unifiedMarkdown);
         return;
       }
 
