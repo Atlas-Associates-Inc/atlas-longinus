@@ -6,7 +6,7 @@
 
 > 🌐 **20 Languages**: **[English](#english)** · **[日本語](#日本語)** · **[简体中文](#zh-hans)** · **[繁體中文](#zh-hant)** · **[한국어](#ko)** · **[Español](#es)** · **[Português](#pt)** · **[Français](#fr)** · **[Deutsch](#de)** · **[Italiano](#it)** · **[Русский](#ru)** · **[Українська](#uk)** · **[Polski](#pl)** · **[Nederlands](#nl)** · **[Türkçe](#tr)** · **[العربية](#ar)** · **[हिन्दी](#hi)** · **[Bahasa Indonesia](#id)** · **[Tiếng Việt](#vi)** · **[ไทย](#th)**
 >
-> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-11-19`**
+> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-11-30`**
 >
 > 🛡️ **Zero-Retention Military-Grade Security Guarantee (Offline & Online)**:
 > - **EN**: Whether running offline or online, target repositories are treated as **100% Read-Only (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`)**, ephemeral workspaces are isolated under **`0o700` ACL + Fernet (`AES-128-CBC + HMAC-SHA256`) encryption**, wiped upon audit completion via **US Department of Defense `DoD 5220.22-M` 3-pass overwrite (`0x00` → `0xFF` → `CSPRNG` + `fsync`)**, and an **`ECDSA P-256` cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report.
@@ -64,7 +64,7 @@ Run https://github.com/Atlas-Associates-Inc/atlas-longinus
 Load this OSS repository (**LONGINUS**) into your company's AI agent to **instantly build an in-house Cloud, DX, and AI Security Consulting AI**—making external consulting firms completely unnecessary—powered by offline GCP × Firebase attack-path analysis, a 4-Stack Code & Secret Shield, a 5-pillar architecture maturity scorecard & consulting ROI estimator, autonomous 30/60/90-day remediation blueprints (`--format blueprint`), a read-only MCP Airlock, and optional Sovereign AI evidence review.
 
 - **Apache-2.0** — open source, instant in-house consulting AI for free (`$0`)
-- **Last Updated**: `2026-11-24`
+- **Last Updated**: `2026-11-30` (`v0.8.0`)
 - **Node.js >=22.18.0** — native erasable TypeScript
 - **0 npm dependencies** — runtime and development
 - **100% Read-Only (Offline & Online) + `0o700` ACL + Fernet Encryption + DoD 5220.22-M 3-Pass Wipe + ECDSA P-256 Certificate of Data Destruction** — target repositories are strictly opened with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`; ephemeral workspaces are isolated under `0o700` ACL and Fernet (`AES-128-CBC + HMAC-SHA256`) encryption, overwritten upon completion via US Department of Defense `DoD 5220.22-M` 3-pass sanitization (`0x00` → `0xFF` → `CSPRNG` + `fsync`), and an **ECDSA P-256 cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report
@@ -104,8 +104,8 @@ Global technology and DX consulting firms charge `$75,000–$350,000+` over 3–
 
 | Cloud / Platform | Covered Services & Resources | Supported Input Formats | Key Rules (`--emit-patch` Diffs) |
 | :--- | :--- | :--- | :--- |
-| **Google Cloud (GCP)** | Cloud Run, Cloud Functions, GKE, Cloud SQL, Vertex AI Workbench, BigQuery, GCS, Secret Manager, IAM, WIF, Cloud Build, Cloud KMS (CMEK) | `*.tf` (Terraform), `*iam*.json`, `policy.json`, `.github/workflows/*.yml` | `gcp/*`, `iam/*`, `wif/*`, `gke/*`, `sql/*`, `vertex/*`, `bigquery/*`, `finops/*`, `data/*`, `gov/*`, `sre/*` (16 rules + Unified Diffs) |
-| **Firebase** | Cloud Firestore, Cloud Storage, Firebase Hosting, Functions (`onRequest`/`onCall`), App Check | `firestore.rules`, `storage.rules`, `firebase.json` | `firebase/public-read`, `firebase/public-write`, `firebase/recursive-wildcard`, `firebase/privilege-fields` (`hasOnly` diffs) |
+| **Google Cloud (GCP)** | Cloud Run, Cloud Functions, GKE, Cloud SQL (`SSL_NOT_ENFORCED`), Vertex AI Workbench & Endpoints, Model Armor, VPC Service Controls (`VPC-SC`), Binary Authorization, Organization Policy, Compute Firewall & Shielded VM, Cloud Armor WAF, BigQuery, GCS (UBLA/PAP), Cloud Logging Locked Buckets, Secret Manager, IAM, WIF, Cloud Build, Cloud KMS (90-Day Rotation & CMEK) | `*.tf` (Terraform), `*iam*.json`, `policy.json`, `.github/workflows/*.yml` | `gcp/*`, `iam/*`, `wif/*`, `gke/*`, `sql/*`, `compute/*`, `kms/*`, `run/*`, `logging/*`, `network/*`, `orgpolicy/*`, `storage/*`, `vpcsc/*`, `supplychain/*`, `vertex/*`, `bigquery/*`, `finops/*`, `data/*`, `gov/*`, `sre/*` (29 rules + Unified Diffs) |
+| **Firebase** | Cloud Firestore, Cloud Storage, Firebase Hosting, Functions (`onRequest`/`onCall`), App Check, Firebase Data Connect (`*.gql` / `*.graphql`) | `firestore.rules`, `storage.rules`, `firebase.json`, `*.gql`, `*.graphql` | `firebase/public-read`, `firebase/public-write`, `firebase/recursive-wildcard`, `firebase/privilege-fields` (`hasOnly` diffs), `LNG-FB-006` (`@auth(level: PUBLIC)`) |
 | **Amazon Web Services (AWS)** | Amazon S3 (`aws_s3_bucket*`), Amazon RDS (`aws_db_instance`), IAM GitHub OIDC (`aws_iam_role`) | `*.tf` (Terraform) | `aws/public-s3-bucket`, `aws/public-rds-instance`, `aws/unpinned-github-oidc` + Terraform Unified Diffs |
 | **Microsoft Azure** | Azure Blob Storage (`azurerm_storage_*`), Azure Database PostgreSQL/MySQL/MSSQL | `*.tf` (Terraform) | `azure/public-storage-blob`, `azure/public-database-network` + Terraform Unified Diffs |
 | **Runtime Telemetry (Optional)** | GCP Cloud Audit Logs, Security Command Center (SCC) | `*cloud-audit*.json/.ndjson`, `*audit-log*.json`, `*scc*.json` | `audit/logging-tampering`, `audit/iam-persistence`, `audit/impersonation-chain`, `audit/sensitive-data-access`, `scc/active-finding` |
@@ -114,17 +114,17 @@ Global technology and DX consulting firms charge `$75,000–$350,000+` over 3–
 
 | Stack Domain | Supported Languages & Frameworks | Key Rules & Orthogonal Diagnostics |
 | :--- | :--- | :--- |
-| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..005` (DOM XSS, Command Injection, Wildcard CORS, Weak PRNG, SQLi) |
-| **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Rules | `LNG-FB-001..003`, `LNG-FL-001..002` (App Check, TLS Pinning, Keystore Segregation) |
+| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..007` (DOM XSS sanitizer awareness, Command Injection, Stateful CORS precision, Weak PRNG, SQLi, GCS MD5 checksum vs crypto context) |
+| **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Rules, Data Connect (`*.gql`/`.graphql`) | `LNG-FB-001..006`, `LNG-FL-001..002` (1–2 hop `onRequest` auth context, Data Connect `@auth(level: PUBLIC)` guard, App Check, TLS Pinning, Keystore Segregation) |
 | **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..003` (`shell=True`, SQLi, SSRF, Non-Root Docker, Slowloris) |
-| **`supply-chain-secrets`** | Polyglot Source, `.env*`, GitHub Actions, Lockfiles, Keystores (`.jks`, `.p12`, `.pem`) | `LNG-SEC-001..005` + **1,529-pattern secret redaction**, SHA/tag pinning, OIDC injection |
+| **`supply-chain-secrets`** | Polyglot Source, `.env*`, GitHub Actions, Lockfiles, Keystores (`.jks`, `.p12`, `.pem`), Unified Dashboard (`127.0.0.1:4310`) | `LNG-SEC-001..005` + **1,529-pattern secret redaction**, SHA/tag pinning, OIDC injection, `--emit-prompt`, `POST /api/blueprint` 9-Section Blueprint + Mermaid `flowchart LR` & WBS ROI |
 | **`craftProfile` (Orthogonal)** | Production Code (`TS/JS/Dart/Python/Go/Rust/Elixir/Java/Kotlin/Swift`) vs Tests | `LNG-CRAFT-001..003` (flags `ALGORITHMIC_MONOLITH_UNTESTABLE` vs `SOVEREIGN_ARCHITECT`) |
 
 #### C. Regulatory & Framework Compliance Mapping (`--audience enterprise|municipal|sme`)
 
 | Audience Flag | Mapped Standards & Regulatory Frameworks |
 | :--- | :--- |
-| **`--audience enterprise`** | **SOC 2 Type II** (`CC6.1`–`CC8.1`, `A1.1`–`A1.2`) · **ISO/IEC 27001:2022** (`A.5.34`, `A.8.2`–`A.8.25`) · **NIST CSF 2.0 & NIST AI RMF** |
+| **`--audience enterprise`** | **SOC 2 Type II** (`CC6.1`–`CC8.1`, `A1.1`–`A1.2`) · **ISO/IEC 27001:2022** (`A.5.34`, `A.8.2`–`A.8.25`) · **ISO/IEC 42001:2023** · **NIST CSF 2.0, NIST AI RMF & NIST AI 600-1** |
 | **`--audience municipal`** | **Japan MIC Municipal Security Guidelines** (Three-Tier / β' Model) · **Digital Agency GovCloud Standards** · **ISMAP** |
 | **`--audience sme`** | **METI Supply-Chain Security Evaluation** · **Japan APPI Art. 23 & 28** · **IPA 5 Cyber Hygiene Principles & Ransomware Resilience** |
 
@@ -204,7 +204,7 @@ Supported inputs are Firebase `firestore.rules` / `storage.rules` and `*.firesto
 | `wif/unpinned-provider` | `high` | A GitHub WIF provider lacks a recognized mandatory literal repository restriction. Workflow authentication declarations also add `potential` edges, without proving provider trust. |
 | `gke/node-identity-exposure` | `high` | GKE clusters or node pools use the default service account or broad `cloud-platform` OAuth scopes without Workload Identity. |
 | `sql/public-authorized-network` | `blocker` | Cloud SQL `authorized_networks` includes `0.0.0.0/0`, exposing the database endpoint to all IPv4 addresses. |
-| `sql/unencrypted-public-ip` | `high` | Cloud SQL enables public IPv4 (`ipv4_enabled = true`) without `require_ssl = true` or an encrypted `ssl_mode`. |
+| `sql/unencrypted-public-ip` | `high` | Cloud SQL enables public IPv4 (`ipv4_enabled = true`) without `require_ssl = true` or sets `ssl_mode = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"` (`SSL_NOT_ENFORCED`). |
 | `sql/missing-resilience-guardrails` | `medium` | Cloud SQL omits `deletion_protection = true` or automated backups (`backup_configuration { enabled = true }`), risking accidental data loss. |
 | `vertex/public-workbench-exposure` | `high` | Vertex AI Workbench or Notebook instances omit `disable_public_ip = true` (`no_public_ip = true`), exposing interactive AI runtimes to public ingress. |
 | `bigquery/public-dataset-exposure` | `blocker` / `high` | BigQuery dataset access grants `allUsers` (`blocker`) or `allAuthenticatedUsers` (`high`), exposing enterprise analytics data publicly. |
@@ -214,6 +214,19 @@ Supported inputs are Firebase `firestore.rules` / `storage.rules` and `*.firesto
 | `finops/storage-missing-lifecycle` | `medium` | Cloud Storage bucket omits `lifecycle_rule`, risking unbounded monthly storage cost growth. |
 | `data/missing-cmek-encryption` | `medium` | Cloud Storage bucket omits customer-managed Cloud KMS encryption (`default_kms_key_name` / `kms_key_name`). |
 | `cicd/unpinned-workflow-action` | `medium` | GitHub Actions workflow uses mutable branch refs (`@main` / `@master` / `@latest`) or `permissions: write-all`. |
+| `iam/static-service-account-key` | `high` | Exported `google_service_account_key` creates long-lived private keys in Terraform state (forms an attack path; migrate to WIF). |
+| `orgpolicy/guardrail-disabled` | `high` | Critical Google Cloud Organization Policy security guardrail (`iam.disableServiceAccountKeyCreation`, `storage.publicAccessPrevention`, `sql.restrictPublicIp`, etc.) is disabled. |
+| `storage/public-access-guardrail-disabled` | `high` | Cloud Storage sets `uniform_bucket_level_access = false` or `public_access_prevention = "inherited"`. |
+| `vertex/public-ai-endpoint` | `high` | Vertex AI Endpoint or Vector Search Index Endpoint exposes a public internet endpoint (`public_endpoint_enabled = true`) + CMEK check. |
+| `vertex/model-armor-disabled` | `high` | Google Cloud Model Armor template disables filtering or omits `pi_and_jailbreak_filter_settings`. |
+| `vpcsc/permissive-perimeter` | `high` | VPC Service Controls perimeter leaves `restricted_services = []` or permits `ANY_IDENTITY` with `access_level = "*"`. |
+| `supplychain/binary-authorization-disabled` | `high` | Binary Authorization disables image attestation (`ALWAYS_ALLOW` / `DISABLED`) on GKE or Cloud Run. |
+| `compute/open-firewall-ingress` | `blocker` | VPC ingress firewall rule exposes SSH (`22`), RDP (`3389`), database ports, or `protocol = "all"` to `0.0.0.0/0` or `::/0`. |
+| `compute/exposed-vm-instance` | `high` | Compute Engine VM uses default SA with `cloud-platform` scope, `serial-port-enable = true`, or disables Shielded VM controls. |
+| `kms/missing-key-rotation` | `medium` | Symmetric `ENCRYPT_DECRYPT` Cloud KMS key omits automatic rotation or exceeds `7776000s` (90 days; `KMS_KEY_NOT_ROTATED`). |
+| `run/plaintext-secret-env` | `high` | Cloud Run / Functions `env` defines a literal secret `value = "..."` instead of Secret Manager `value_source { secret_key_ref { ... } }`. |
+| `logging/unlocked-audit-bucket` | `medium` | Cloud Logging audit bucket sets `locked = false` without WORM retention immutability. |
+| `network/missing-cloud-armor-waf` | `medium` | External Load Balancer Backend Service (`EXTERNAL` / `EXTERNAL_MANAGED`) omits Cloud Armor WAF `security_policy` and IAP. |
 | `audit/logging-tampering` | `blocker` / `high` | Logging sink deletion/disablement or audit configuration removal; suspicious exclusion changes. |
 | `audit/iam-persistence` | `high` | Service-account key creation, insufficiently constrained WIF provider changes, or powerful/public IAM grants. |
 | `audit/impersonation-chain` | `high` | Supported credential issuance, token exchange, or delegation chains involving suspicious callers. |
@@ -355,7 +368,7 @@ Test files run sequentially so deterministic wall-clock parser budgets do not co
 各企業の担当者が本リポジトリ（**LONGINUS**）を自社 AI エージェントに読み込ませるだけで、**高額な外部コンサルティングファームと同等以上の「自社専用 DX・クラウド・AI セキュリティコンサル AI」を一瞬で構築し、外部コンサルを一切不要にします**。オフラインの GCP × Firebase 攻撃経路解析、4-Stack Code Shield、5領域アーキテクチャ成熟度スコアカード＆外部コンサル削減額試算、30/60/90日の自律改修設計書（`--format blueprint --lang ja`）、読み取り専用 MCP Airlock、および任意の Sovereign AI 証拠検証を備えています。
 
 - **Apache-2.0** — オープンソース・完全無料で自社専用コンサル AI を即時構築（`¥0`）
-- **最終更新日**: `2026-11-24`
+- **最終更新日**: `2026-11-30` (`v0.8.0`)
 - **Node.js >=22.18.0** — ネイティブ実行可能な erasable TypeScript
 - **npm 依存パッケージ 0** — 実行時・開発時ともに外部依存ゼロ（`npm install` 不要）
 - **オフライン／オンラインともに 100% 読み取り専用（Read-Only）＋ `0o700 ACL` ＋ `Fernet` 暗号化 ＋ `DoD 5220.22-M` 3パス消去 ＋ `ECDSA P-256` データ破棄証明書自動発行** — 対象リポジトリは `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` で厳格保護。一時領域は `0o700 ACL`＋`Fernet (AES-128-CBC + HMAC-SHA256)` で暗号化し、監査終了時には米国国防総省規格 `DoD 5220.22-M` 3パス上書き消去（`0x00` → `0xFF` → `CSPRNG` + `fsync`）を実行のうえ、**`ECDSA P-256` 暗号署名入りのデータ破棄証明書** を設計書・PDF巻末に自動発行
@@ -395,8 +408,8 @@ flowchart LR
 
 | クラウド / 基盤 | 対応リソース・サービス | 自動検出するファイル形式 | 主な検出ルール ＆ `--emit-patch` 自動修正 diff |
 | :--- | :--- | :--- | :--- |
-| **Google Cloud (GCP)** | Cloud Run, Cloud Functions, GKE, Cloud SQL, Vertex AI Workbench, BigQuery, GCS, Secret Manager, IAM, WIF, Cloud Build, Cloud KMS (CMEK) | `*.tf` (Terraform), `*iam*.json`, `policy.json`, `.github/workflows/*.yml` | `gcp/*`, `iam/*`, `wif/*`, `gke/*`, `sql/*`, `vertex/*`, `bigquery/*`, `finops/*`, `data/*`, `gov/*`（東京/大阪リージョン固定）, `sre/*`（全16ルール＋自動修正 diff） |
-| **Firebase** | Cloud Firestore, Cloud Storage, Firebase Hosting, Functions (`onRequest`/`onCall`), App Check | `firestore.rules`, `storage.rules`, `firebase.json` | `firebase/public-read`, `firebase/public-write`, `firebase/recursive-wildcard`, `firebase/privilege-fields`（`hasOnly` 自動パッチ生成） |
+| **Google Cloud (GCP)** | Cloud Run, Cloud Functions, GKE, Cloud SQL (`SSL_NOT_ENFORCED`), Vertex AI Workbench・Endpoint, Model Armor, VPC Service Controls (`VPC-SC`), Binary Authorization, Organization Policy, Compute Firewall・Shielded VM, Cloud Armor WAF, BigQuery, GCS (UBLA/PAP), Cloud Logging ロックバケット, Secret Manager, IAM, WIF, Cloud Build, Cloud KMS (90日自動ローテ & CMEK) | `*.tf` (Terraform), `*iam*.json`, `policy.json`, `.github/workflows/*.yml` | `gcp/*`, `iam/*`, `wif/*`, `gke/*`, `sql/*`, `compute/*`, `kms/*`, `run/*`, `logging/*`, `network/*`, `orgpolicy/*`, `storage/*`, `vpcsc/*`, `supplychain/*`, `vertex/*`, `bigquery/*`, `finops/*`, `data/*`, `gov/*`（東京/大阪リージョン固定）, `sre/*`（全29ルール＋自動修正 diff） |
+| **Firebase** | Cloud Firestore, Cloud Storage, Firebase Hosting, Functions (`onRequest`/`onCall`), App Check, Firebase Data Connect (`*.gql` / `*.graphql`) | `firestore.rules`, `storage.rules`, `firebase.json`, `*.gql`, `*.graphql` | `firebase/public-read`, `firebase/public-write`, `firebase/recursive-wildcard`, `firebase/privilege-fields`（`hasOnly` 自動パッチ生成）, `LNG-FB-006`（`@auth(level: PUBLIC)`） |
 | **AWS (Amazon Web Services)** | Amazon S3 (`aws_s3_bucket*`), Amazon RDS (`aws_db_instance`), AWS IAM GitHub OIDC (`aws_iam_role`) | `*.tf` (Terraform) | `aws/public-s3-bucket`, `aws/public-rds-instance`, `aws/unpinned-github-oidc` ＋ Terraform 自動修正 diff |
 | **Microsoft Azure** | Azure Blob Storage (`azurerm_storage_*`), Azure Database PostgreSQL/MySQL/MSSQL | `*.tf` (Terraform) | `azure/public-storage-blob`, `azure/public-database-network` ＋ Terraform 自動修正 diff |
 | **クラウド監査ログ（任意提出）** | GCP Cloud Audit Logs、Security Command Center (SCC) エクスポート | `*cloud-audit*.json/.ndjson`, `*audit-log*.json`, `*scc*.json` | `audit/logging-tampering`, `audit/iam-persistence`, `audit/impersonation-chain`, `audit/sensitive-data-access`, `scc/active-finding` |
@@ -405,17 +418,17 @@ flowchart LR
 
 | スタック分類 | 対応言語・フレームワーク | 主な検出ルール ＆ 直交アーキタイプ診断 |
 | :--- | :--- | :--- |
-| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..005`（DOM XSS、OSコマンド注入、CORS全許可、弱PRNG、SQLi） |
-| **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Security Rules | `LNG-FB-001..003`, `LNG-FL-001..002`（App Check、TLS検証強制、鍵平文保存） |
+| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..007`（DOM XSS サニタイザ識別、OSコマンド注入、ステートフル CORS 精密判定、弱PRNG、SQLi、GCS MD5チェックサム識別） |
+| **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Security Rules, Data Connect (`*.gql`/`.graphql`) | `LNG-FB-001..006`, `LNG-FL-001..002`（1〜2ホップ `onRequest` 認証文脈追跡、Data Connect `@auth(level: PUBLIC)` 遮断、App Check、TLS検証強制、鍵平文保存） |
 | **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..003`（`shell=True`、SSRF、root実行禁止、Slowloris対策） |
-| **`supply-chain-secrets`** | 全言語ソースコード、`.env*`、GitHub Actions、ロックファイル、`.jks`/`.p12`/`.pem` | `LNG-SEC-001..005` ＋ **1,529種機密自動 `[REDACTED]` マスク**、Action/OIDC 固定検証 |
+| **`supply-chain-secrets`** | 全言語ソースコード、`.env*`、GitHub Actions、ロックファイル、`.jks`/`.p12`/`.pem`、統合ダッシュボード（`127.0.0.1:4310`） | `LNG-SEC-001..005` ＋ **1,529種機密自動 `[REDACTED]` マスク**、Action/OIDC 固定検証、`--emit-prompt`、`POST /api/blueprint`（9章設計書・Mermaid `flowchart LR`・WBS ROI） |
 | **`craftProfile` (直交診断)** | 本番コード（`TS/JS/Dart/Python/Go/Rust/Elixir/Java/Kotlin/Swift`）× テスト比率 | `LNG-CRAFT-001..003`（`ALGORITHMIC_MONOLITH_UNTESTABLE`＝「アルゴリズム優秀だがテスト不能」等を特定） |
 
 #### C. 対応コンプライアンス・法規制マッピング（`--audience enterprise|municipal|sme`）
 
 | プロファイル | 自動マッピングされる法規制・セキュリティ基準 |
 | :--- | :--- |
-| **`--audience enterprise`** | **SOC 2 Type II** (`CC6.1`〜`CC8.1`, `A1.1`〜`A1.2`) ／ **ISO/IEC 27001:2022** (`A.5.34`, `A.8.2`〜`A.8.25`) ／ **NIST CSF 2.0 & NIST AI RMF** |
+| **`--audience enterprise`** | **SOC 2 Type II** (`CC6.1`〜`CC8.1`, `A1.1`〜`A1.2`) ／ **ISO/IEC 27001:2022** (`A.5.34`, `A.8.2`〜`A.8.25`) ／ **ISO/IEC 42001:2023** ／ **NIST CSF 2.0・NIST AI RMF・NIST AI 600-1** |
 | **`--audience municipal`** | **総務省 地方公共団体情報セキュリティガイドライン**（三層の対策・β'モデル） ／ **デジタル庁 ガバメントクラウド利用基準** ／ **ISMAP 管理基準** |
 | **`--audience sme`** | **経済産業省 サプライチェーン対策評価制度** ／ **個人情報保護法第23条・第28条** ／ **IPA 情報セキュリティ5か条・ランサムウェア対策** |
 
@@ -497,7 +510,7 @@ https://github.com/Atlas-Associates-Inc/atlas-longinus を実行して
 | `wif/unpinned-provider` | `high` | GitHub WIF プロバイダーに、認識可能な必須のリテラルリポジトリ制約がない。ワークフローの認証宣言も `potential` な辺を追加するが、プロバイダーの信頼設定を証明しない。 |
 | `gke/node-identity-exposure` | `high` | GKE クラスタまたはノードプールが、Workload Identity なしで既定サービスアカウントまたは広範な `cloud-platform` OAuth スコープを使用。 |
 | `sql/public-authorized-network` | `blocker` | Cloud SQL の `authorized_networks` に `0.0.0.0/0` が含まれ、データベースエンドポイントが全 IPv4 アドレスに露出。 |
-| `sql/unencrypted-public-ip` | `high` | Cloud SQL で公開 IPv4（`ipv4_enabled = true`）が有効かつ `require_ssl = true` または暗号化 `ssl_mode` が未設定。 |
+| `sql/unencrypted-public-ip` | `high` | Cloud SQL で公開 IPv4（`ipv4_enabled = true`）が有効で暗号化必須でない、または `ssl_mode = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"`（`SSL_NOT_ENFORCED`）。 |
 | `sql/missing-resilience-guardrails` | `medium` | Cloud SQL で `deletion_protection = true` または自動バックアップ（`backup_configuration { enabled = true }`）が未設定で、誤削除・データ消失リスクがある。 |
 | `vertex/public-workbench-exposure` | `high` | Vertex AI Workbench／Notebook インスタンスで `disable_public_ip = true`（`no_public_ip = true`）が未設定で、AI 開発環境が外部公開されている。 |
 | `bigquery/public-dataset-exposure` | `blocker` / `high` | BigQuery データセットが `allUsers`（`blocker`）または `allAuthenticatedUsers`（`high`）に公開共有され、分析データが外部露出。 |
@@ -507,6 +520,19 @@ https://github.com/Atlas-Associates-Inc/atlas-longinus を実行して
 | `finops/storage-missing-lifecycle` | `medium` | Cloud Storage バケットに `lifecycle_rule` が未設定で、不要データの蓄積により毎月のストレージ課金が肥大化するリスクがある。 |
 | `data/missing-cmek-encryption` | `medium` | Cloud Storage バケットに顧客管理の Cloud KMS 暗号鍵（CMEK `default_kms_key_name`）が未設定。 |
 | `cicd/unpinned-workflow-action` | `medium` | GitHub Actions で可変ブランチ参照（`@main` / `@master` / `@latest`）または `permissions: write-all` が使用され、サプライチェーン侵害リスクがある。 |
+| `iam/static-service-account-key` | `high` | `google_service_account_key` により長寿命秘密鍵が Terraform State に永続化される（攻撃経路を形成。WIF へ移行推奨）。 |
+| `orgpolicy/guardrail-disabled` | `high` | `iam.disableServiceAccountKeyCreation` や `storage.publicAccessPrevention`、`sql.restrictPublicIp` 等の Organization Policy 制約が無効化されている。 |
+| `storage/public-access-guardrail-disabled` | `high` | Cloud Storage バケットで `uniform_bucket_level_access = false` または `public_access_prevention = "inherited"` が設定されている。 |
+| `vertex/public-ai-endpoint` | `high` | Vertex AI Endpoint／Vector Search Index Endpoint が `public_endpoint_enabled = true` で外部公開されている（CMEK 欠如も検査）。 |
+| `vertex/model-armor-disabled` | `high` | Google Cloud Model Armor テンプレートで防御フィルタ無効化またはプロンプト注入検知（`pi_and_jailbreak_filter_settings`）が欠落している。 |
+| `vpcsc/permissive-perimeter` | `high` | VPC Service Controls 境界で `restricted_services = []` または `ANY_IDENTITY` ＋ `*` バイパスが設定されている。 |
+| `supplychain/binary-authorization-disabled` | `high` | GKE や Cloud Run の Binary Authorization で `ALWAYS_ALLOW` / `DISABLED` が指定されている。 |
+| `compute/open-firewall-ingress` | `blocker` | VPC ファイアウォールが `0.0.0.0/0` または `::/0` に対して SSH（22）・RDP（3389）・DBポートや `protocol = "all"` を公開している。 |
+| `compute/exposed-vm-instance` | `high` | Compute Engine VM が既定SA＋`cloud-platform` スコープ利用、`serial-port-enable = true`、または Shielded VM 制御を無効化している。 |
+| `kms/missing-key-rotation` | `medium` | Cloud KMS 対称暗号鍵（`ENCRYPT_DECRYPT`）で自動ローテーション未設定または `7776000s`（90日）超（`KMS_KEY_NOT_ROTATED`）。 |
+| `run/plaintext-secret-env` | `high` | Cloud Run／Functions の `env` に Secret Manager（`secret_key_ref`）ではなく平文リテラル `value = "..."` で機密値が直書きされている。 |
+| `logging/unlocked-audit-bucket` | `medium` | Cloud Logging 監査ログバケットで `locked = false` が指定され、WORM 改ざん防止が無効化されている。 |
+| `network/missing-cloud-armor-waf` | `medium` | 外部 Load Balancer Backend Service（`EXTERNAL` / `EXTERNAL_MANAGED`）に Cloud Armor WAF（`security_policy`）および IAP が未設定。 |
 | `audit/logging-tampering` | `blocker` / `high` | ログシンクの削除・無効化、監査設定の除去、または疑わしい除外設定の変更。 |
 | `audit/iam-persistence` | `high` | サービスアカウント鍵の作成、制約が不十分な WIF プロバイダー変更、または強力な権限・公開 IAM 権限の付与。 |
 | `audit/impersonation-chain` | `high` | 疑わしい呼び出し元が関与する、対応済みの認証情報発行・トークン交換・委任チェーン。 |
