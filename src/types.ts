@@ -90,6 +90,7 @@ export interface SanitizedTelemetry {
 export type ProverStatus = 'PASS' | 'BLOCKER' | 'ERROR';
 export type ProverMode = 'gemini' | 'dual';
 export type ProverLane = 'argonArchitect' | 'geminiRedTeam' | 'argonHigh' | 'astraUltra';
+export type AdmiraltyRating = 'A1' | 'B2' | 'C3' | 'E5';
 export interface ExploitProof {
   steps: string[];
   evidence: string[];
@@ -100,6 +101,7 @@ export interface LaneVerdict {
   model: string;
   status: ProverStatus;
   rationale: string;
+  admiraltyRating?: AdmiraltyRating;
   proof?: ExploitProof;
 }
 

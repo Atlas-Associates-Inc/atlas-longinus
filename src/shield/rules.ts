@@ -110,10 +110,77 @@ function isCommentOrRegexDef(trimmedLine: string): boolean {
   );
 }
 
+function sanitizeBidiForSnippet(text: string): string {
+  return text.replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g, (ch) => {
+    const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+    return `[U+${hex}]`;
+  });
+}
+
 function sliceRedactedWindow(lines: readonly string[], zeroBasedIndex: number): string {
   const start = Math.max(0, zeroBasedIndex - 1);
   const end = Math.min(lines.length, zeroBasedIndex + 2);
-  return lines.slice(start, end).join('\n');
+  return sanitizeBidiForSnippet(lines.slice(start, end).join('\n'));
+}
+
+interface OneHopTaintedVars {
+  sqlVars: Set<string>;
+  cmdVars: Set<string>;
+  urlVars: Set<string>;
+}
+
+const UNTRUSTED_INPUT_EXPR_RE =
+  /\b(?:req\.(?:query|body|params|headers)\b|searchParams\.get\s*\(|request\.(?:args|form|values|json|query_params|GET|POST)\b|r\.URL\.Query\(\)\.Get\s*\(|process\.argv|Deno\.args)/;
+const SQL_TEMPLATE_INIT_RE =
+  /^\s*(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*`\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^`]*\$\{[^}]+\}/i;
+const PY_GO_SQL_INIT_RE =
+  /^\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s*=\s*f['"]\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^'"]*\{[^}]+\}|([A-Za-z_][A-Za-z0-9_]*)\s*:?=\s*fmt\.Sprintf\s*\(\s*["'`]\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b)/i;
+const CMD_TEMPLATE_INIT_RE =
+  /^\s*(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*`[^`]*\$\{[^}]+\}[^`]*`/;
+const URL_TAINT_INIT_RE =
+  /^\s*(?:const|let|var)?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:?=\s*([^;\r\n]+?);?\s*$/;
+
+/**
+ * Single-pass O(N) intra-procedural 1-hop taint collector identifying local SQL, shell-command,
+ * and request-derived URL variables without building a full multi-file AST.
+ */
+function collectOneHopTaintedVars(lines: readonly string[]): OneHopTaintedVars {
+  const sqlVars = new Set<string>();
+  const cmdVars = new Set<string>();
+  const urlVars = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!trimmed || isCommentOrRegexDef(trimmed) || trimmed.startsWith('#')) continue;
+
+    const sqlTpl = trimmed.match(SQL_TEMPLATE_INIT_RE);
+    if (sqlTpl?.[1]) {
+      sqlVars.add(sqlTpl[1]);
+    }
+    const pyGoSql = trimmed.match(PY_GO_SQL_INIT_RE);
+    if (pyGoSql?.[1]) sqlVars.add(pyGoSql[1]);
+    if (pyGoSql?.[2]) sqlVars.add(pyGoSql[2]);
+
+    const cmdTpl = trimmed.match(CMD_TEMPLATE_INIT_RE);
+    if (cmdTpl?.[1] && !/^(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*`(?:git|SELECT|INSERT|UPDATE|DELETE)\b/i.test(trimmed)) {
+      if (UNTRUSTED_INPUT_EXPR_RE.test(trimmed) || !/^(?:const|let|var)\s+\w+\s*=\s*`\s*https?:/.test(trimmed)) {
+        cmdVars.add(cmdTpl[1]);
+      }
+    }
+
+    const urlMatch = trimmed.match(URL_TAINT_INIT_RE);
+    if (urlMatch?.[1] && urlMatch[2] && UNTRUSTED_INPUT_EXPR_RE.test(urlMatch[2])) {
+      urlVars.add(urlMatch[1]);
+    }
+  }
+  return { sqlVars, cmdVars, urlVars };
+}
+
+function isSimpleCallWithVar(line: string, callRe: RegExp, vars: ReadonlySet<string>): boolean {
+  if (vars.size === 0) return false;
+  const m = line.match(callRe);
+  const ident = m?.[1];
+  return Boolean(ident && vars.has(ident));
 }
 
 type LinePredicateResult = boolean | Omit<StaticRuleMatch, 'line' | 'snippet'>;
@@ -829,13 +896,15 @@ element.textContent = untrustedInput;
       const isLocalRepoScript = /(?:^|\/)scripts\/[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts)$/.test(
         ctx.relativePath,
       );
+      const { cmdVars } = collectOneHopTaintedVars(ctx.redactedLines);
       return findMatchingLines(
         ctx,
         (line) =>
           /(?:^|[^\w.])eval\s*\(/.test(line) ||
           /\bnew\s+Function\s*\(/.test(line) ||
           (/\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/.test(line) &&
-            !(isLocalRepoScript && /\bexecSync\s*\(\s*`git\s+/.test(line))),
+            !(isLocalRepoScript && /\bexecSync\s*\(\s*`git\s+/.test(line))) ||
+          (!isLocalRepoScript && isSimpleCallWithVar(line, /\b(?:exec|execSync)\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]/, cmdVars)),
       );
     },
     rootCause:
@@ -976,15 +1045,22 @@ window.addEventListener('message', (event) => {
     cwe: 'CWE-89',
     owaspAsvs: 'V5.3.4 Parameterized Database Queries',
     appliesTo: (ctx) => JS_TS_EXTS.has(ctx.ext),
-    evaluate: (ctx) =>
-      findMatchingLines(
+    evaluate: (ctx) => {
+      const { sqlVars } = collectOneHopTaintedVars(ctx.redactedLines);
+      return findMatchingLines(
         ctx,
         (line) =>
           /\b(?:\$queryRawUnsafe|\$executeRawUnsafe)\s*\(/.test(line) ||
           /\.\s*(?:query|execute|raw)\s*\(\s*`\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^`]*\$\{/i.test(
             line,
+          ) ||
+          isSimpleCallWithVar(
+            line,
+            /\.\s*(?:query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]/,
+            sqlVars,
           ),
-      ),
+      );
+    },
     rootCause:
       'クエリ文字列へ `${...}` 補間や Unsafe Raw メソッドを直接使用すると、境界外入力が SQL 構文木そのものを書き換え、全レコード漏洩や改ざんに繋がります。',
     defensivePatch: `// 防御パッチ: プレースホルダ束縛（Parameterized Query）または型付きタグテンプレートへ統一
@@ -1060,8 +1136,9 @@ const digest = crypto.createHash('sha256').update(payload).digest('hex');`,
     cwe: 'CWE-918',
     owaspAsvs: 'V10.2.3 Server-Side Request Forgery & Egress Allowlisting',
     appliesTo: (ctx) => JS_TS_EXTS.has(ctx.ext),
-    evaluate: (ctx) =>
-      findMatchingLines(
+    evaluate: (ctx) => {
+      const { urlVars } = collectOneHopTaintedVars(ctx.redactedLines);
+      return findMatchingLines(
         ctx,
         (line) =>
           /\b(?:fetch|axios(?:\.(?:get|post|request))?)\s*\(\s*(?:req\.(?:query|body|params)\b|searchParams\.get\s*\()/.test(
@@ -1069,8 +1146,14 @@ const digest = crypto.createHash('sha256').update(payload).digest('hex');`,
           ) ||
           /\bres\.redirect\s*\(\s*(?:req\.(?:query|body|params)\b|searchParams\.get\s*\()/.test(
             line,
+          ) ||
+          isSimpleCallWithVar(
+            line,
+            /\b(?:fetch|axios(?:\.(?:get|post|request))?|res\.redirect)\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]/,
+            urlVars,
           ),
-      ),
+      );
+    },
     rootCause:
       'クライアント制御パラメータをそのまま `fetch` や `redirect` に渡すと、クラウドメタデータ（`169.254.169.254` / `[::ffff:169.254.169.254]`）や IPv6 Site-Local（`fec0::/10`）・ULA（`fc00::/7`）を含む内部ネットワーク走査・フィッシング転送に悪用されます。',
     defensivePatch: `// 防御パッチ: HTTPS スキーム強制 + 許可ホスト Allowlist + IPv6 リテラル/Site-Local(fec0::/10)/メタデータ IP 拒否
@@ -1453,8 +1536,9 @@ srv := &http.Server{
     cwe: 'CWE-89',
     owaspAsvs: 'V5.3.4 Parameterized Database Queries',
     appliesTo: (ctx) => ctx.ext === '.py' || ctx.ext === '.go',
-    evaluate: (ctx) =>
-      findMatchingLines(
+    evaluate: (ctx) => {
+      const { sqlVars } = collectOneHopTaintedVars(ctx.redactedLines);
+      return findMatchingLines(
         ctx,
         (line) =>
           /\.\s*(?:execute|executemany)\s*\(\s*f['"](?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^'"]*\{/i.test(
@@ -1462,8 +1546,15 @@ srv := &http.Server{
           ) ||
           /\.\s*(?:Query|QueryRow|QueryContext|Exec|ExecContext)\s*\([^)]*fmt\.Sprintf\s*\(\s*["'`](?:SELECT|INSERT|UPDATE|DELETE|WITH)\b/i.test(
             line,
+          ) ||
+          isSimpleCallWithVar(line, /\.\s*(?:execute|executemany)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]/, sqlVars) ||
+          isSimpleCallWithVar(
+            line,
+            /\.\s*(?:Query|QueryRow|QueryContext|Exec|ExecContext)\s*\(\s*(?:ctx\s*,\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*[,)]/,
+            sqlVars,
           ),
-      ),
+      );
+    },
     rootCause:
       'Python の f-string や Go の `fmt.Sprintf` で SQL 文を直接構築すると、境界外パラメータによりクエリ構造が改変されます。',
     defensivePatch: `# 防御パッチ (Python): プレースホルダ束縛タプルを使用
@@ -1570,7 +1661,7 @@ permissions:
   contents: read
 
 steps:
-  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 pinned SHA`,
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 pinned SHA`,
     verificationHint: '.github/workflows 配下の全 uses が 40 桁 16進 SHA に固定され、permissions が明示宣言されていることを確認。',
   },
   {
@@ -1601,6 +1692,83 @@ steps:
   run: |
     printf '%s\\n' "$PR_TITLE" | head -c 120`,
     verificationHint: 'run: ブロック内に github.event.* の直接 ${{ }} 展開が 0 件であり、すべて env: 経由であることを確認。',
+  },
+  {
+    ruleId: 'LNG-SEC-006',
+    title: 'ソース・構成ファイル内の双方向制御文字（Trojan Source BiDi 偽装露出）',
+    stack: 'supply-chain-secrets',
+    severity: 'critical',
+    stride: 'Tampering',
+    cwe: 'CWE-451',
+    owaspAsvs: 'V14.2.1 Trojan Source & BiDi Control Defense',
+    appliesTo: (ctx) =>
+      !isNonProductionOrTemplateFile(ctx) &&
+      (JS_TS_EXTS.has(ctx.ext) ||
+        ['.py', '.go', '.dart', '.rs', '.java', '.kt', '.swift', '.sh', '.yml', '.yaml', '.tf', '.rules', '.json', '.gql', '.graphql', '.sql'].includes(ctx.ext)),
+    evaluate: (ctx) => {
+      const bidiRe = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
+      if (!bidiRe.test(ctx.redactedContent)) return [];
+      const hits: StaticRuleMatch[] = [];
+      for (let i = 0; i < ctx.redactedLines.length; i++) {
+        const line = ctx.redactedLines[i] ?? '';
+        if (!bidiRe.test(line)) continue;
+        hits.push({
+          line: i + 1,
+          snippet: sliceRedactedWindow(ctx.redactedLines, i),
+        });
+        if (hits.length >= 3) break;
+      }
+      return hits;
+    },
+    rootCause:
+      'ソースコードや IaC/設定ファイル内の双方向制御文字（U+202A–U+202E / U+2066–U+2069）は、人間のコードレビューではコメントに見える処理をコンパイラ/インタプリタ上で実行文として解釈させる Trojan Source 攻撃を成立させます。',
+    defensivePatch: `# 防御パッチ: 双方向制御文字 (BiDi) を完全除去し ASCII 制御検証を CI ゲート化
+# rg -n "[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C]" src/ が 0 件であることを強制`,
+    verificationHint: '全ソース・IaC・Workflow ファイルから BiDi 制御文字が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-SEC-007',
+    title: 'クラウドメタデータ・NAT64 / IPv4射影IPv6 を標的とする SSRF 露出',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Information Disclosure',
+    cwe: 'CWE-918',
+    owaspAsvs: 'V10.2.3 Cloud Metadata & IPv6/NAT64 SSRF Defense',
+    appliesTo: (ctx) =>
+      JS_TS_EXTS.has(ctx.ext) || ['.py', '.go', '.dart', '.sh'].includes(ctx.ext),
+    evaluate: (ctx) => {
+      const hasClientCandidate =
+        /\b(?:fetch|axios|got|requests\.|httpx\.|urlopen|http\.(?:Get|Post|NewRequest)|curl)\b/.test(
+          ctx.redactedContent,
+        );
+      if (!hasClientCandidate) return [];
+      const { urlVars } = collectOneHopTaintedVars(ctx.redactedLines);
+      const clientCallRe =
+        /\b(?:fetch|axios(?:\.(?:get|post|request))?|got|requests\.(?:get|post|request)|httpx\.(?:get|post|AsyncClient)|urllib\.request\.urlopen|http\.(?:Get|Post|NewRequest)|curl)\b/;
+      const metadataOrTransitionTargetRe =
+        /(?:169\.254\.169\.254|metadata\.google\.internal|fd00:ec2::254|::ffff:(?:169\.254\.169\.254|a9fe:a9fe)|64:ff9b::(?:169\.254\.169\.254|a9fe:a9fe)|\b2852039166\b|\b0xa9fea9fe\b)/i;
+      const pyGoDirectUntrustedRe =
+        /\b(?:requests\.(?:get|post|request)|httpx\.(?:get|post)|urllib\.request\.urlopen|http\.(?:Get|Post|NewRequest))\s*\(\s*(?:[^)]*(?:request\.(?:args|form|values|query_params|GET)|r\.URL\.Query\(\)\.Get\s*\())/;
+      const pyGoVarCallRe =
+        /\b(?:requests\.(?:get|post|request)|httpx\.(?:get|post)|urllib\.request\.urlopen|http\.(?:Get|Post|NewRequest))\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]/;
+      return findMatchingLines(
+        ctx,
+        (line) => {
+          if (line.trim().startsWith('#')) return false;
+          if (!clientCallRe.test(line)) return false;
+          return (
+            metadataOrTransitionTargetRe.test(line) ||
+            pyGoDirectUntrustedRe.test(line) ||
+            isSimpleCallWithVar(line, pyGoVarCallRe, urlVars)
+          );
+        },
+      );
+    },
+    rootCause:
+      'IPv4/IPv6 基本検査をすり抜ける NAT64（`64:ff9b::/96`）、IPv4 射影 IPv6（`::ffff:169.254.169.254`）、10/16進表記 IP、または未検証リクエストパラメータ経由のアウトバウンド HTTP リクエストは、GCP/AWS メタデータサーバーからのトークン窃取に直結します。',
+    defensivePatch: `// 防御パッチ: DNS 解決後 IP 検証（169.254.0.0/16, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7 拒否）＋ 許可ホスト Allowlist
+// Python: ipaddress.ip_address(resolved).is_global かつ ipv4_mapped / NAT64 64:ff9b::/96 拒否`,
+    verificationHint: '169.254.169.254 / [::ffff:169.254.169.254] / [64:ff9b::169.254.169.254] 宛て要求が DNS 解決前後に拒否されることを確認。',
   },
 ];
 

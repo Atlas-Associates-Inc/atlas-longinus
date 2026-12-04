@@ -26,6 +26,7 @@ const notifications = new Set(['notifications/message', 'notifications/progress'
   'notifications/tools/list_changed', 'notifications/resources/list_changed',
   'notifications/resources/updated', 'notifications/prompts/list_changed']);
 const mutation = /\b(?:insert|update|delete|drop|alter|truncate|create|replace|merge|grant|revoke|execute|exec|call|export|load|copy|attach|detach|vacuum|pragma|into|outfile|dumpfile)\b/i;
+const structuredSqlMutation = /(?:;\s*(?:drop|delete|insert|update|alter|truncate|grant|revoke|exec(?:ute)?|create|replace|merge|copy|attach)\b|\b(?:drop\s+(?:table|database|schema|view|index|function|role|user)\b|delete\s+from\s+[a-z0-9_`."'\[]+|insert\s+into\s+[a-z0-9_`."'\[]+\s*(?:\(|values\b|select\b)|update\s+[a-z0-9_`."'\[]+\s+set\s+[a-z0-9_`."']+\s*=|alter\s+(?:table|database|schema|role|user)\b|truncate\s+table\b|into\s+(?:outfile|dumpfile)\b|union\s+(?:all\s+)?select\b|pg_sleep\s*\(|waitfor\s+delay\b))/i;
 const dangerousKey = /^(?:command|cmd|shell|script|code|executable|exec|evaluate|mutation|mutations|write|writes|update|updates|delete|deletes|deploy|create|insert|remove|destroy|apply|patch|set|grant|revoke|upload|publish|setiampolicy|updatemask|requestbody)$/;
 
 function object(value: unknown): value is ObjectValue {
@@ -55,6 +56,7 @@ function bounded(value: unknown): boolean {
 /** Lexical defense in depth, not proof of a server's implementation or SQL semantics. */
 function safeArguments(value: unknown, sql = false): boolean {
   if (typeof value === 'string') {
+    if (structuredSqlMutation.test(value)) return false;
     return !(sql && (mutation.test(value) || /;|\/\*|\*\/|--|\b(?:remote|external_query|load_file|dblink)\b/i.test(value)))
       && !/[\u0000\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u.test(value);
   }
@@ -74,8 +76,16 @@ function safeArguments(value: unknown, sql = false): boolean {
 
 const BASE_ENV_VARS = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'] as const;
 const SAFE_DIR_ENV_VARS = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'CLOUDSDK_CONFIG'] as const;
+const NON_CLOUD_MCP_PROFILES = new Set(['semgrep', 'developer-knowledge']);
 
-export function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function childEnvironment(
+  source: NodeJS.ProcessEnv,
+  options?: { profile?: string; isolateCloudCredentials?: boolean },
+): NodeJS.ProcessEnv {
+  const isolateCloudCredentials =
+    options?.isolateCloudCredentials === true ||
+    source.ATLAS_AIRLOCK_ISOLATE_ADC === '1' ||
+    (options?.profile !== undefined && NON_CLOUD_MCP_PROFILES.has(options.profile));
   const result: NodeJS.ProcessEnv = {};
   // Closed-world allowlist: loader/hijack (NODE_OPTIONS, PYTHONPATH, LD_PRELOAD, DYLD_*), proxy, and raw token variables are never inherited.
   for (const name of BASE_ENV_VARS) {
@@ -85,6 +95,7 @@ export function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     }
   }
   for (const name of SAFE_DIR_ENV_VARS) {
+    if (isolateCloudCredentials && name === 'CLOUDSDK_CONFIG') continue;
     const value = source[name];
     if (typeof value === 'string' && value.length > 0 && value.length <= 4_096
       && !/[\u0000-\u001f\u007f]/.test(value)
@@ -93,10 +104,12 @@ export function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       result[name] = value;
     }
   }
-  const project = source.GOOGLE_CLOUD_PROJECT;
-  if (typeof project === 'string' && project.length <= 128
-    && /^(?:[a-z0-9.-]+:)?[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/i.test(project)) {
-    result.GOOGLE_CLOUD_PROJECT = project;
+  if (!isolateCloudCredentials) {
+    const project = source.GOOGLE_CLOUD_PROJECT;
+    if (typeof project === 'string' && project.length <= 128
+      && /^(?:[a-z0-9.-]+:)?[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/i.test(project)) {
+      result.GOOGLE_CLOUD_PROJECT = project;
+    }
   }
   return result;
 }
@@ -213,7 +226,11 @@ export async function runStdioProxy(options: StdioProxyOptions): Promise<number>
     }
     try {
       child = spawn(options.command, options.args, {
-        shell: false, env: childEnvironment(options.env ?? process.env),
+        shell: false,
+        env: childEnvironment(
+          options.env ?? process.env,
+          options.profile !== undefined ? { profile: options.profile } : undefined,
+        ),
         stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
       });
     } catch {

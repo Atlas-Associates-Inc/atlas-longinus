@@ -6,11 +6,11 @@
 
 > 🌐 **20 Languages**: **[English](#english)** · **[日本語](#日本語)** · **[简体中文](#zh-hans)** · **[繁體中文](#zh-hant)** · **[한국어](#ko)** · **[Español](#es)** · **[Português](#pt)** · **[Français](#fr)** · **[Deutsch](#de)** · **[Italiano](#it)** · **[Русский](#ru)** · **[Українська](#uk)** · **[Polski](#pl)** · **[Nederlands](#nl)** · **[Türkçe](#tr)** · **[العربية](#ar)** · **[हिन्दी](#hi)** · **[Bahasa Indonesia](#id)** · **[Tiếng Việt](#vi)** · **[ไทย](#th)**
 >
-> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-11-30`**
+> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-12-05` (`v0.9.0`)**
 >
 > 🛡️ **Zero-Retention Military-Grade Security Guarantee (Offline & Online)**:
-> - **EN**: Whether running offline or online, target repositories are treated as **100% Read-Only (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`)**, ephemeral workspaces are isolated under **`0o700` ACL + Fernet (`AES-128-CBC + HMAC-SHA256`) encryption**, wiped upon audit completion via **US Department of Defense `DoD 5220.22-M` 3-pass overwrite (`0x00` → `0xFF` → `CSPRNG` + `fsync`)**, and an **`ECDSA P-256` cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report.
-> - **JA**: **オフラインで実行できるだけでなく、オンライン実行時であっても対象リポジトリを 100% 読み取り専用（Read-Only: `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`）で扱い、一時領域は `0o700 ACL`＋`Fernet (AES-128-CBC + HMAC-SHA256)` 暗号化、監査終了時には米国国防総省規格 `DoD 5220.22-M` 3パス上書き消去（`0x00` → `0xFF` → `CSPRNG` + `fsync`）を行い、`ECDSA P-256` 暗号署名入りのデータ破棄証明書を設計書・PDF 巻末に自動発行します。**
+> - **EN**: Whether running offline or online, target repositories are treated as **100% Read-Only (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`)**, default audits perform **`0-Byte SSD Write` Zero-Disk RAM-Only Fernet + 3-Pass Wipe (`Zero APFS/NVMe CoW Residual`)** alongside `0o700` ACL + US DoD **`DoD 5220.22-M` 3-pass overwrite**, and an **SPKI-anchored `ECDSA P-256` cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report.
+> - **JA**: **オフラインで実行できるだけでなく、オンライン実行時であっても対象リポジトリを 100% 読み取り専用（Read-Only: `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`）で扱い、通常監査は物理 SSD 書込 `0 Byte`（APFS/NVMe CoW 残留ゼロ）の純粋 RAM Fernet＋3パス消去（`DoD 5220.22-M` 互換）＆ `0o700 ACL` 隔離を実行し、SPKI 鍵指紋・完全一致検証付き **`ECDSA P-256` 暗号署名入りデータ破棄証明書** を設計書・PDF 巻末に自動発行します。**
 
 ---
 
@@ -64,10 +64,10 @@ Run https://github.com/Atlas-Associates-Inc/atlas-longinus
 Load this OSS repository (**LONGINUS**) into your company's AI agent to **instantly build an in-house Cloud, DX, and AI Security Consulting AI**—making external consulting firms completely unnecessary—powered by offline GCP × Firebase attack-path analysis, a 4-Stack Code & Secret Shield, a 5-pillar architecture maturity scorecard & consulting ROI estimator, autonomous 30/60/90-day remediation blueprints (`--format blueprint`), a read-only MCP Airlock, and optional Sovereign AI evidence review.
 
 - **Apache-2.0** — open source, instant in-house consulting AI for free (`$0`)
-- **Last Updated**: `2026-11-30` (`v0.8.0`)
+- **Last Updated**: `2026-12-05` (`v0.9.0`)
 - **Node.js >=22.18.0** — native erasable TypeScript
 - **0 npm dependencies** — runtime and development
-- **100% Read-Only (Offline & Online) + `0o700` ACL + Fernet Encryption + DoD 5220.22-M 3-Pass Wipe + ECDSA P-256 Certificate of Data Destruction** — target repositories are strictly opened with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`; ephemeral workspaces are isolated under `0o700` ACL and Fernet (`AES-128-CBC + HMAC-SHA256`) encryption, overwritten upon completion via US Department of Defense `DoD 5220.22-M` 3-pass sanitization (`0x00` → `0xFF` → `CSPRNG` + `fsync`), and an **ECDSA P-256 cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report
+- **100% Read-Only (Offline & Online) + `0-Byte SSD Write` Zero-Disk RAM-Only Wipe + `DoD 5220.22-M` + SPKI-Anchored `ECDSA P-256` Certificate of Data Destruction** — target repositories are strictly opened with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`; default audits use Zero-Disk RAM-Only Fernet (`AES-128-CBC + HMAC-SHA256`) + 3-pass memory sanitization (`Zero APFS/NVMe CoW Residual`) alongside `DoD 5220.22-M` 3-pass vault isolation, NFKC/multilingual Airlock quarantine, Admiralty `A1–E5` Prover grounding, and **SPKI-anchored `ECDSA P-256` Certificate of Data Destruction** at the end of every Blueprint & PDF report
 - **20-Language Support (`--lang <tag>`)** — supports all 20 global languages (`en`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `uk`, `pl`, `nl`, `tr`, `ar`, `hi`, `id`, `vi`, `th`)
 
 ```mermaid
@@ -114,10 +114,10 @@ Global technology and DX consulting firms charge `$75,000–$350,000+` over 3–
 
 | Stack Domain | Supported Languages & Frameworks | Key Rules & Orthogonal Diagnostics |
 | :--- | :--- | :--- |
-| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..007` (DOM XSS sanitizer awareness, Command Injection, Stateful CORS precision, Weak PRNG, SQLi, GCS MD5 checksum vs crypto context) |
+| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..008` + 1-hop intra-procedural taint tracking (DOM XSS sanitizer awareness, indirect Command Injection/SQLi/SSRF, Stateful CORS, Weak PRNG) |
 | **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Rules, Data Connect (`*.gql`/`.graphql`) | `LNG-FB-001..006`, `LNG-FL-001..002` (1–2 hop `onRequest` auth context, Data Connect `@auth(level: PUBLIC)` guard, App Check, TLS Pinning, Keystore Segregation) |
-| **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..003` (`shell=True`, SQLi, SSRF, Non-Root Docker, Slowloris) |
-| **`supply-chain-secrets`** | Polyglot Source, `.env*`, GitHub Actions, Lockfiles, Keystores (`.jks`, `.p12`, `.pem`), Unified Dashboard (`127.0.0.1:4310`) | `LNG-SEC-001..005` + **1,529-pattern secret redaction**, SHA/tag pinning, OIDC injection, `--emit-prompt`, `POST /api/blueprint` 9-Section Blueprint + Mermaid `flowchart LR` & WBS ROI |
+| **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..005`, `LNG-SEC-007` (NAT64 `64:ff9b::/96` & `::ffff:169.254.169.254` Cloud Metadata SSRF, 1-hop SQLi taint, `shell=True`, Non-Root Docker, Slowloris) |
+| **`supply-chain-secrets`** | Polyglot Source, `.env*`, GitHub Actions, Lockfiles, Keystores (`.jks`, `.p12`, `.pem`), Unified Dashboard (`127.0.0.1:4310`) | `LNG-SEC-001..007` (`LNG-SEC-006` Trojan Source BiDi/zero-width spoof detection) + unified **1,529-pattern zero-spillage redaction**, NFKC/multilingual Airlock quarantine, Admiralty `A1–E5` Prover grounding, SHA/tag pinning, `POST /api/blueprint` |
 | **`craftProfile` (Orthogonal)** | Production Code (`TS/JS/Dart/Python/Go/Rust/Elixir/Java/Kotlin/Swift`) vs Tests | `LNG-CRAFT-001..003` (flags `ALGORITHMIC_MONOLITH_UNTESTABLE` vs `SOVEREIGN_ARCHITECT`) |
 
 #### C. Regulatory & Framework Compliance Mapping (`--audience enterprise|municipal|sme`)
@@ -334,10 +334,10 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '>=22.18.0 <23'
       - uses: ./
@@ -347,7 +347,7 @@ jobs:
           fail-on: high
 ```
 
-Action pins: [checkout v4.2.2](https://github.com/actions/checkout/releases/tag/v4.2.2), [setup-node v4.4.0](https://github.com/actions/setup-node/releases/tag/v4.4.0).
+Action pins: [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1), [setup-node v7.2.0](https://github.com/actions/setup-node/releases/tag/v7.2.0).
 
 Run local verification in order:
 
@@ -368,10 +368,10 @@ Test files run sequentially so deterministic wall-clock parser budgets do not co
 各企業の担当者が本リポジトリ（**LONGINUS**）を自社 AI エージェントに読み込ませるだけで、**高額な外部コンサルティングファームと同等以上の「自社専用 DX・クラウド・AI セキュリティコンサル AI」を一瞬で構築し、外部コンサルを一切不要にします**。オフラインの GCP × Firebase 攻撃経路解析、4-Stack Code Shield、5領域アーキテクチャ成熟度スコアカード＆外部コンサル削減額試算、30/60/90日の自律改修設計書（`--format blueprint --lang ja`）、読み取り専用 MCP Airlock、および任意の Sovereign AI 証拠検証を備えています。
 
 - **Apache-2.0** — オープンソース・完全無料で自社専用コンサル AI を即時構築（`¥0`）
-- **最終更新日**: `2026-11-30` (`v0.8.0`)
+- **最終更新日**: `2026-12-05` (`v0.9.0`)
 - **Node.js >=22.18.0** — ネイティブ実行可能な erasable TypeScript
 - **npm 依存パッケージ 0** — 実行時・開発時ともに外部依存ゼロ（`npm install` 不要）
-- **オフライン／オンラインともに 100% 読み取り専用（Read-Only）＋ `0o700 ACL` ＋ `Fernet` 暗号化 ＋ `DoD 5220.22-M` 3パス消去 ＋ `ECDSA P-256` データ破棄証明書自動発行** — 対象リポジトリは `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` で厳格保護。一時領域は `0o700 ACL`＋`Fernet (AES-128-CBC + HMAC-SHA256)` で暗号化し、監査終了時には米国国防総省規格 `DoD 5220.22-M` 3パス上書き消去（`0x00` → `0xFF` → `CSPRNG` + `fsync`）を実行のうえ、**`ECDSA P-256` 暗号署名入りのデータ破棄証明書** を設計書・PDF巻末に自動発行
+- **オフライン／オンラインともに 100% 読み取り専用 ＋ `0-Byte SSD 書込` 純 RAM 消去 ＋ `DoD 5220.22-M` ＋ SPKI 検証付き `ECDSA P-256` データ破棄証明書自動発行** — 対象リポジトリは `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` で厳格保護。通常監査は物理ディスク書込ゼロ（APFS/NVMe CoW 残留ゼロ）の純粋 RAM Fernet＋3パスメモリ消去、`DoD 5220.22-M` 3パス隔離、NFKC・多言語 Airlock 検疫、Admiralty `A1–E5` Prover 証拠裏取り、および **SPKI 鍵指紋検証付き `ECDSA P-256` データ破棄証明書** を設計書・PDF巻末に自動発行
 - **世界20言語完全対応（`--lang <tag>`）** — 日本語（`ja`）・英語（`en`）を含む世界20言語（`en|ja|zh-Hans|zh-Hant|ko|es|pt|fr|de|it|ru|uk|pl|nl|tr|ar|hi|id|vi|th`）に対応
 
 ```mermaid
@@ -418,10 +418,10 @@ flowchart LR
 
 | スタック分類 | 対応言語・フレームワーク | 主な検出ルール ＆ 直交アーキタイプ診断 |
 | :--- | :--- | :--- |
-| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..007`（DOM XSS サニタイザ識別、OSコマンド注入、ステートフル CORS 精密判定、弱PRNG、SQLi、GCS MD5チェックサム識別） |
+| **`ts-web-api`** | TypeScript, JavaScript, React, Next.js, Node.js, HTML | `LNG-TS-001..008` ＋ 単一パス 1 ホップ局所変数 Taint 追跡（DOM XSS・間接コマンド注入/SQLi/SSRF・CORS精密判定・弱PRNG） |
 | **`flutter-firebase`** | Flutter, Dart, Firebase Functions (`functions/*.js/.ts`), Security Rules, Data Connect (`*.gql`/`.graphql`) | `LNG-FB-001..006`, `LNG-FL-001..002`（1〜2ホップ `onRequest` 認証文脈追跡、Data Connect `@auth(level: PUBLIC)` 遮断、App Check、TLS検証強制、鍵平文保存） |
-| **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..003`（`shell=True`、SSRF、root実行禁止、Slowloris対策） |
-| **`supply-chain-secrets`** | 全言語ソースコード、`.env*`、GitHub Actions、ロックファイル、`.jks`/`.p12`/`.pem`、統合ダッシュボード（`127.0.0.1:4310`） | `LNG-SEC-001..005` ＋ **1,529種機密自動 `[REDACTED]` マスク**、Action/OIDC 固定検証、`--emit-prompt`、`POST /api/blueprint`（9章設計書・Mermaid `flowchart LR`・WBS ROI） |
+| **`python-go-cloud`** | Python, Go, Elixir, `Dockerfile`, `cloudbuild.yaml`, K8s/Compose YAML | `LNG-PY-001..004`, `LNG-GO-001`, `LNG-CLD-001..005`, `LNG-SEC-007`（NAT64 `64:ff9b::/96`・`::ffff:169.254.169.254` メタデータ SSRF 遮断、1ホップ SQLi Taint、`shell=True`、root禁止、Slowloris対策） |
+| **`supply-chain-secrets`** | 全言語ソースコード、`.env*`、GitHub Actions、ロックファイル、`.jks`/`.p12`/`.pem`、統合ダッシュボード（`127.0.0.1:4310`） | `LNG-SEC-001..007`（`LNG-SEC-006` Trojan Source BiDi/ゼロ幅偽装検知）＋ **全層統一 1,529種機密 `[REDACTED]` マスク（Spillage ゼロ）**、NFKC 多言語 Airlock 検疫、Admiralty `A1–E5` Prover 裏取り、`POST /api/blueprint` |
 | **`craftProfile` (直交診断)** | 本番コード（`TS/JS/Dart/Python/Go/Rust/Elixir/Java/Kotlin/Swift`）× テスト比率 | `LNG-CRAFT-001..003`（`ALGORITHMIC_MONOLITH_UNTESTABLE`＝「アルゴリズム優秀だがテスト不能」等を特定） |
 
 #### C. 対応コンプライアンス・法規制マッピング（`--audience enterprise|municipal|sme`）
@@ -640,10 +640,10 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '>=22.18.0 <23'
       - uses: ./
@@ -653,7 +653,7 @@ jobs:
           fail-on: high
 ```
 
-固定した Action のバージョン: [checkout v4.2.2](https://github.com/actions/checkout/releases/tag/v4.2.2)、[setup-node v4.4.0](https://github.com/actions/setup-node/releases/tag/v4.4.0)。
+固定した Action のバージョン: [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1)、[setup-node v7.2.0](https://github.com/actions/setup-node/releases/tag/v7.2.0)。
 
 ローカル検証は次の順で実行します。
 

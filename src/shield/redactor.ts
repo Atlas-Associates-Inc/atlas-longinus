@@ -1615,7 +1615,7 @@ srv := &http.Server{ Addr: "127.0.0.1:8080", Handler: mux, ReadHeaderTimeout: 5 
 permissions:
   contents: read
 steps:
-  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`,
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`,
   LOCKFILE_FROZEN_CI: `# 防御パッチ: 暗号学的ロックファイルをリポジトリにコミットし CI で frozen-lockfile を強制
 pnpm install --frozen-lockfile`,
 } as const);

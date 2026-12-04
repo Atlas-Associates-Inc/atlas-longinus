@@ -1,10 +1,13 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
-import { executeEphemeralFernetDoDCycle } from '../airlock/destruction-certificate.ts';
+import { executeZeroDiskMemoryAttestation } from '../airlock/destruction-certificate.ts';
 import { scanDirectory } from '../graph/attack-graph.ts';
 import { summarizeGraphForConsulting } from '../report/formatter.ts';
+import type { GraphResult } from '../types.ts';
 import {
   DEFENSIVE_PATCH_TEMPLATES,
   type DefensivePatchTemplateId,
@@ -1049,13 +1052,14 @@ async function readBoundedInteractionJson(
   return JSON.parse(text) as unknown;
 }
 
-export async function executeDefensiveAudit(params: {
+export async function executeDefensiveAuditWithGraph(params: {
   targetPath: string;
   mode: AnalysisMode;
   apiKeyOverride?: string;
   excludeRelativePrefixes?: string[];
   scanOptions?: ScanOptions;
-}): Promise<AuditReport> {
+  skipConsultingSummary?: boolean;
+}): Promise<{ report: AuditReport; cloudGraph?: GraphResult }> {
   const startedAt = performance.now();
   const mergedScanOptions: ScanOptions = {
     ...(params.scanOptions ?? {}),
@@ -1167,7 +1171,7 @@ export async function executeDefensiveAudit(params: {
       ? 0
       : Math.round(stackAvg * 0.65 + strideAvg * 0.35);
 
-  const destructionCertificate = executeEphemeralFernetDoDCycle(scan.architectureDigest);
+  const destructionCertificate = executeZeroDiskMemoryAttestation(scan.architectureDigest);
   const remediationPrompt = buildRemediationPrompt({
     repoName: scan.repoName,
     findings: mergedFindings,
@@ -1209,20 +1213,161 @@ export async function executeDefensiveAudit(params: {
     report.geminiFallbackReason = geminiFallbackReason;
   }
 
-  try {
-    const excludeTopDirs = params.excludeRelativePrefixes?.length
-      ? new Set([...params.excludeRelativePrefixes, 'fixtures'])
-      : undefined;
-    const cloudGraph = scanDirectory(
-      scan.canonicalRoot,
-      excludeTopDirs ? { excludeTopDirs } : undefined,
-    );
-    report.consultingSummary = summarizeGraphForConsulting(cloudGraph, report);
-  } catch {
-    // Preserve defensive Shield report even if optional L0 graph summary encounters non-standard layouts.
+  let cloudGraph: GraphResult | undefined;
+  if (!params.skipConsultingSummary) {
+    try {
+      const excludeTopDirs = params.excludeRelativePrefixes?.length
+        ? new Set([...params.excludeRelativePrefixes, 'fixtures'])
+        : undefined;
+      cloudGraph = scanDirectory(
+        scan.canonicalRoot,
+        excludeTopDirs ? { excludeTopDirs } : undefined,
+      );
+      report.consultingSummary = summarizeGraphForConsulting(cloudGraph, report);
+    } catch {
+      // Preserve defensive Shield report even if optional L0 graph summary encounters non-standard layouts.
+    }
   }
 
+  return cloudGraph !== undefined ? { report, cloudGraph } : { report };
+}
+
+export async function executeDefensiveAudit(params: {
+  targetPath: string;
+  mode: AnalysisMode;
+  apiKeyOverride?: string;
+  excludeRelativePrefixes?: string[];
+  scanOptions?: ScanOptions;
+  skipConsultingSummary?: boolean;
+}): Promise<AuditReport> {
+  const { report } = await executeDefensiveAuditWithGraph(params);
   return report;
+}
+
+function toPortfolioRepoSummary(name: string, report: AuditReport): PortfolioRepoSummary | undefined {
+  if (report.scannedFiles === 0 && report.findings.length === 0) {
+    return undefined;
+  }
+
+  const evaluated =
+    report.findings.length > 0 || report.stackSummaries.some((s) => s.evaluated);
+  const criticalCount = report.findings.filter((f) => f.severity === 'critical').length;
+  const highCount = report.findings.filter((f) => f.severity === 'high').length;
+  const mediumCount = report.findings.filter((f) => f.severity === 'medium').length;
+  const lowCount = report.findings.filter((f) => f.severity === 'low').length;
+  const verifiedControlsCount = report.stackSummaries.reduce(
+    (acc, s) => acc + s.verifiedControls.length,
+    0,
+  );
+
+  const topStackSummary = [...report.stackSummaries].sort(
+    (a, b) => b.detectedFiles - a.detectedFiles,
+  )[0];
+  const primaryStack: StackDomain =
+    report.findings[0]?.stack ?? topStackSummary?.stack ?? 'ts-web-api';
+
+  const topAction = report.findings[0]
+    ? `${report.findings[0].ruleId}: ${report.findings[0].title}`
+    : evaluated
+      ? '✓ 重大な静的露出なし（CI ゲート継続監視）'
+      : '— 評価対象のコード・構成ファイル 0 件（UNSCOPED）';
+
+  return {
+    dirName: sanitizePortfolioDirName(name),
+    repoName: report.repoName,
+    targetPath: report.targetPath,
+    evaluated,
+    overallDefenseScore: report.overallDefenseScore,
+    scannedFiles: report.scannedFiles,
+    scanTruncated: report.scanTruncated,
+    criticalCount,
+    highCount,
+    mediumCount,
+    lowCount,
+    redactedSecretsCount: report.redactedSecretsCount,
+    verifiedControlsCount,
+    primaryStack,
+    topAction,
+  };
+}
+
+interface PortfolioTask {
+  name: string;
+  fullPath: string;
+  isSelf: boolean;
+  childDev: number;
+  childIno: number;
+  parentDev: number;
+  parentIno: number;
+}
+
+function runPortfolioTaskInSubprocess(task: PortfolioTask): Promise<PortfolioRepoSummary | undefined> {
+  return new Promise((resolve) => {
+    const workerScript = `
+      import { readFileSync } from 'node:fs';
+      import { executeDefensiveAudit } from ${JSON.stringify(import.meta.url)};
+      const task = JSON.parse(readFileSync(0, 'utf8'));
+      const report = await executeDefensiveAudit({
+        targetPath: task.fullPath,
+        mode: 'deterministic',
+        skipConsultingSummary: true,
+        ...(task.isSelf ? { excludeRelativePrefixes: ['test'] } : {}),
+        scanOptions: {
+          expectedRootIdentity: {
+            dev: task.childDev,
+            ino: task.childIno,
+            parentDev: task.parentDev,
+            parentIno: task.parentIno,
+          },
+        },
+      });
+      process.stdout.write(JSON.stringify(report));
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', workerScript], {
+      shell: false,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env: {
+        PATH: process.env['PATH'] ?? '',
+        LANG: process.env['LANG'] ?? 'C',
+        TZ: process.env['TZ'] ?? 'UTC',
+        LONGINUS_PORTFOLIO_WORKER: '1',
+      },
+    });
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    const finish = (value: PortfolioRepoSummary | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+      finish(undefined);
+    }, 30_000);
+    child.on('error', () => finish(undefined));
+    child.stdin.on('error', () => undefined);
+    child.stdout.on('data', (chunk: Buffer) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes <= 4 * 1024 * 1024) chunks.push(chunk);
+    });
+    child.on('close', (code) => {
+      if (code !== 0 || chunks.length === 0) {
+        finish(undefined);
+        return;
+      }
+      try {
+        const report = JSON.parse(Buffer.concat(chunks).toString('utf8')) as AuditReport;
+        finish(toPortfolioRepoSummary(task.name, report));
+      } catch {
+        finish(undefined);
+      }
+    });
+    child.stdin.end(JSON.stringify(task));
+  });
 }
 
 const MAX_PORTFOLIO_ENTRIES = 80;
@@ -1296,6 +1441,7 @@ export async function scanPortfolioDirectory(params: {
 
     candidateNames.sort((a, b) => a.localeCompare(b));
 
+    const tasks: PortfolioTask[] = [];
     for (const name of candidateNames) {
       const fullPath = path.join(canonicalRoot, name);
       let childFh: fs.FileHandle | undefined;
@@ -1325,68 +1471,54 @@ export async function scanPortfolioDirectory(params: {
         }
       }
 
-      const isSelf = canonicalSelf !== '' && fullPath === canonicalSelf;
-      try {
-        const report = await executeDefensiveAudit({
-          targetPath: fullPath,
-          mode: 'deterministic',
-          ...(isSelf ? { excludeRelativePrefixes: ['test'] } : {}),
-          scanOptions: {
-            expectedRootIdentity: {
-              dev: childDev,
-              ino: childIno,
-              parentDev: portfolioStat.dev,
-              parentIno: portfolioStat.ino,
+      tasks.push({
+        name,
+        fullPath,
+        isSelf: canonicalSelf !== '' && fullPath === canonicalSelf,
+        childDev,
+        childIno,
+        parentDev: portfolioStat.dev,
+        parentIno: portfolioStat.ino,
+      });
+    }
+
+    const useParallelWorkers =
+      tasks.length >= 4 && process.env['LONGINUS_PORTFOLIO_WORKER'] !== '1';
+    if (useParallelWorkers) {
+      const concurrency = Math.min(4, Math.max(2, availableParallelism()), tasks.length);
+      let nextIdx = 0;
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (nextIdx < tasks.length) {
+            const idx = nextIdx++;
+            const task = tasks[idx]!;
+            const summary = await runPortfolioTaskInSubprocess(task);
+            if (summary) repos.push(summary);
+          }
+        }),
+      );
+    } else {
+      for (const task of tasks) {
+        try {
+          const report = await executeDefensiveAudit({
+            targetPath: task.fullPath,
+            mode: 'deterministic',
+            skipConsultingSummary: true,
+            ...(task.isSelf ? { excludeRelativePrefixes: ['test'] } : {}),
+            scanOptions: {
+              expectedRootIdentity: {
+                dev: task.childDev,
+                ino: task.childIno,
+                parentDev: task.parentDev,
+                parentIno: task.parentIno,
+              },
             },
-          },
-        });
-
-        if (report.scannedFiles === 0 && report.findings.length === 0) {
-          continue;
+          });
+          const summary = toPortfolioRepoSummary(task.name, report);
+          if (summary) repos.push(summary);
+        } catch {
+          // Skip inaccessible or concurrently swapped child directory safely
         }
-
-        const evaluated =
-          report.findings.length > 0 || report.stackSummaries.some((s) => s.evaluated);
-        const criticalCount = report.findings.filter((f) => f.severity === 'critical').length;
-        const highCount = report.findings.filter((f) => f.severity === 'high').length;
-        const mediumCount = report.findings.filter((f) => f.severity === 'medium').length;
-        const lowCount = report.findings.filter((f) => f.severity === 'low').length;
-        const verifiedControlsCount = report.stackSummaries.reduce(
-          (acc, s) => acc + s.verifiedControls.length,
-          0,
-        );
-
-        const topStackSummary = [...report.stackSummaries].sort(
-          (a, b) => b.detectedFiles - a.detectedFiles,
-        )[0];
-        const primaryStack: StackDomain =
-          report.findings[0]?.stack ?? topStackSummary?.stack ?? 'ts-web-api';
-
-        const topAction = report.findings[0]
-          ? `${report.findings[0].ruleId}: ${report.findings[0].title}`
-          : evaluated
-            ? '✓ 重大な静的露出なし（CI ゲート継続監視）'
-            : '— 評価対象のコード・構成ファイル 0 件（UNSCOPED）';
-
-        repos.push({
-          dirName: sanitizePortfolioDirName(name),
-          repoName: report.repoName,
-          targetPath: report.targetPath,
-          evaluated,
-          overallDefenseScore: report.overallDefenseScore,
-          scannedFiles: report.scannedFiles,
-          scanTruncated: report.scanTruncated,
-          criticalCount,
-          highCount,
-          mediumCount,
-          lowCount,
-          redactedSecretsCount: report.redactedSecretsCount,
-          verifiedControlsCount,
-          primaryStack,
-          topAction,
-        });
-      } catch {
-        // Skip inaccessible or concurrently swapped child directory safely
       }
     }
   } finally {

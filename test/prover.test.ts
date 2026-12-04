@@ -379,3 +379,42 @@ for (const { mode, lanes: [first, second] } of modes) {
     }
   });
 }
+
+test('MI6 Admiralty grounding certifies A1 for real graph evidence and fails closed to ERROR (E5) on hallucinated BLOCKER', async () => {
+  const graph = scanDirectory(fileURLToPath(new URL('../fixtures/vulnerable-enterprise/', import.meta.url)));
+  assert.ok(graph.findings.length > 0);
+  const realFile = graph.findings[0]!.location.file;
+  const realRule = graph.findings[0]!.ruleId;
+
+  const groundedBlocker = {
+    status: 'BLOCKER',
+    rationale: `Confirmed exploit path rooted at ${realFile} (${realRule}).`,
+    proof: {
+      steps: ['Invoke exposed identity chain against resource.'],
+      evidence: [`${realFile} triggers ${realRule}`],
+    },
+  };
+  const grounded = await runProver(graph, {
+    mode: 'gemini',
+    runners: { argonArchitect: () => groundedBlocker, geminiRedTeam: () => pass },
+  });
+  assert.equal(grounded.status, 'BLOCKER');
+  assert.equal(grounded.lanes.argonArchitect.admiraltyRating, 'A1');
+  assert.equal(grounded.lanes.geminiRedTeam.admiraltyRating, 'B2');
+
+  const hallucinatedBlocker = {
+    status: 'BLOCKER',
+    rationale: 'Imaginary vulnerability in non-existent asset.',
+    proof: {
+      steps: ['Exploit phantom endpoint.'],
+      evidence: ['phantom/nonexistent-imaginary-service.tf allows wildcard access'],
+    },
+  };
+  const ungrounded = await runProver(graph, {
+    mode: 'gemini',
+    runners: { argonArchitect: () => hallucinatedBlocker, geminiRedTeam: () => pass },
+  });
+  assert.equal(ungrounded.status, 'ERROR');
+  assert.equal(ungrounded.lanes.argonArchitect.status, 'ERROR');
+  assert.equal(ungrounded.lanes.argonArchitect.admiraltyRating, 'E5');
+});

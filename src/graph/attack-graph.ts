@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdir
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AttackPath, GraphEdge, GraphNode, GraphResult, Severity } from '../types.ts';
 import { addFinding, buildBraceMap, createLineIndex, emptyGraph, parseFirebaseConfig, parseFirebaseRules, stripHclCommentsAndHeredocs } from './firebase-rules-parser.ts';
-import { extractTerraformLocals, parseIamPolicy, parseTerraform, parseWifWorkflow, resolveTerraformLocals, scanTerraformBlocks } from './gcp-iam-parser.ts';
+import { extractTerraformLocals, parseIamPolicy, parseTerraform, parseWifWorkflow, prepareTerraformUnit, resolveTerraformLocals, type PreparedTerraformUnit } from './gcp-iam-parser.ts';
 import { parseAuditLogs } from './audit-log-parser.ts';
 import { parseSccFindings } from './scc-findings-parser.ts';
 
@@ -439,6 +439,7 @@ interface TerraformResource {
 // Read only top-level fields/blocks, ignoring quoted text and nested blocks. This
 // keeps build identities distinct from runtime identities without evaluating HCL.
 function field(body: string, name: string, block = false, allowSingleQuotes = false): string | undefined {
+  if (!body.includes(name)) return undefined;
   if (block && !body.includes('{')) return undefined;
   const bracePairs = block ? buildBraceMap(body, allowSingleQuotes) : new Map<number, number>();
   const identifier = /[A-Za-z_][\w-]*/y;
@@ -478,12 +479,18 @@ function literal(body: string, name: string): string | undefined {
   } catch { return; }
 }
 
-function resources(source: string, file: string): TerraformResource[] {
-  const result: TerraformResource[] = [], { text } = stripHclCommentsAndHeredocs(source);
-  const lineIndex = createLineIndex(text);
-  for (const { offset, open, close, type, name } of scanTerraformBlocks(text)) {
-    if (close >= 0 && type && name) result.push({ id: `tf:${dirname(file)}:${type}.${name}`, type,
-      body: text.slice(open + 1, close), file, line: lineIndex(offset) });
+function resourcesFromUnit(unit: PreparedTerraformUnit, file: string): TerraformResource[] {
+  const result: TerraformResource[] = [];
+  for (const { offset, open, close, type, name } of unit.blocks) {
+    if (close >= 0 && type && name) {
+      result.push({
+        id: `tf:${dirname(file)}:${type}.${name}`,
+        type,
+        body: unit.text.slice(open + 1, close),
+        file,
+        line: unit.lineIndex(offset),
+      });
+    }
   }
   return result;
 }
@@ -793,24 +800,27 @@ export function scanDirectory(directory: string, options?: { excludeTopDirs?: Re
     try { graphs.push(parser(source)); }
     catch { fail(file, 'The parser could not complete this input.', 'scan/invalid-input'); }
   }
+  const preparedTfUnits: Array<{ file: string; unit: PreparedTerraformUnit }> = [];
   const moduleLocals = new Map<string, Map<string, string>>();
   for (const { file, source } of tfInputs) {
     try {
+      const unit = prepareTerraformUnit(source);
+      preparedTfUnits.push({ file, unit });
       const mod = dirname(file);
       const current = moduleLocals.get(mod) ?? new Map<string, string>();
-      for (const [k, v] of extractTerraformLocals(source)) {
+      for (const [k, v] of extractTerraformLocals(unit)) {
         if (!current.has(k)) current.set(k, v);
       }
       moduleLocals.set(mod, current);
-    } catch {}
+    } catch { fail(file, 'The parser could not complete this input.', 'scan/invalid-input'); }
   }
   for (const [mod, map] of moduleLocals) {
     moduleLocals.set(mod, resolveTerraformLocals(map));
   }
-  for (const { file, source } of tfInputs) {
+  for (const { file, unit } of preparedTfUnits) {
     try {
-      declarations.push(...resources(source, file));
-      const parsed = parseTerraform(source, file, moduleLocals.get(dirname(file)));
+      declarations.push(...resourcesFromUnit(unit, file));
+      const parsed = parseTerraform(unit.source, file, moduleLocals.get(dirname(file)), unit);
       for (const edge of parsed.edges) if (edge.kind === 'iam-grant') {
         // The known filename disambiguates colons in paths from the source line delimiter.
         grantSources.set(edge.id, edge.id.slice(0, edge.id.indexOf(':', file.length + 1) + 1));

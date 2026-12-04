@@ -5,7 +5,7 @@ import { scanDirectory } from '../graph/attack-graph.ts';
 import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
 import { proposeRemediations } from '../report/remediation.ts';
 import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
-import { executeDefensiveAudit, scanPortfolioDirectory } from './geminiAnalyzer.ts';
+import { executeDefensiveAudit, executeDefensiveAuditWithGraph, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { redactSecrets } from './redactor.ts';
 import {
   buildSarifReport,
@@ -282,17 +282,21 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
     if (parsed.command === 'audit') {
       const targetPath = parsed.targetPath ?? process.cwd();
       const canonicalTarget = tryCanonicalizePath(targetPath);
-      const report = await executeDefensiveAudit({
+      const excludeRelativePrefixes = canonicalTarget === PROJECT_ROOT ? ['test'] : undefined;
+      const { report, cloudGraph } = await executeDefensiveAuditWithGraph({
         targetPath: canonicalTarget,
         mode: parsed.mode,
-        ...(canonicalTarget === PROJECT_ROOT ? { excludeRelativePrefixes: ['test'] } : {}),
+        ...(excludeRelativePrefixes ? { excludeRelativePrefixes } : {}),
+        skipConsultingSummary: parsed.emitSarif || parsed.emitPrompt,
       });
 
       if (parsed.emitBlueprint) {
-        const graph = scanDirectory(
-          canonicalTarget,
-          canonicalTarget === PROJECT_ROOT ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
-        );
+        const graph =
+          cloudGraph ??
+          scanDirectory(
+            canonicalTarget,
+            canonicalTarget === PROJECT_ROOT ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
+          );
         const remediations = parsed.emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, parsed.lang, parsed.audience, {
           shieldReport: report,

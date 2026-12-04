@@ -8,6 +8,7 @@ import test from 'node:test';
 import { parseFirebaseRules } from '../src/graph/firebase-rules-parser.ts';
 import {
   executeEphemeralFernetDoDCycle,
+  executeZeroDiskMemoryAttestation,
   fernetDecrypt,
   fernetEncrypt,
   generateFernetKey,
@@ -581,4 +582,56 @@ test('longinus self-blueprint excludes test/fixtures so repository baseline refl
   assert.match(selfBp.stdout, /公式ベストプラクティス準拠・目標リファレンスアーキテクチャ/);
   assert.match(selfBp.stdout, /```mermaid\nflowchart LR/);
   assert.match(selfBp.stdout, /アプリケーション＆シークレット層 \(4-Stack Shield\):/);
+});
+
+test('Zero-Disk RAM-only attestation performs 0 temp writes and verifyDestructionCertificate rejects all 4 tampering vectors', async () => {
+  const { generateKeyPairSync } = await import('node:crypto');
+  const tempRoot = mkdtempSync(join(tmpdir(), 'longinus-zero-disk-check-'));
+  const prevTmpdir = process.env['TMPDIR'];
+  process.env['TMPDIR'] = tempRoot;
+  try {
+    const cert = executeZeroDiskMemoryAttestation('score=98/100 grade=A findings=0');
+    assert.deepEqual(readdirSync(tempRoot), [], 'Zero-Disk attestation must write 0 bytes to TMPDIR');
+    assert.equal(cert.storageBackend, 'zero-disk-ram-only');
+    assert.equal(cert.verified, true);
+    assert.equal(verifyDestructionCertificate(cert), true);
+    assert.equal(
+      verifyDestructionCertificate(cert, {
+        expectedPublicKeyFingerprintSha256: cert.publicKeyFingerprintSha256,
+      }),
+      true,
+    );
+
+    // Tamper 1: Modified top-level field without matching canonicalPayload
+    assert.equal(
+      verifyDestructionCertificate({ ...cert, totalBytesOverwritten: cert.totalBytesOverwritten + 1 }),
+      false,
+    );
+
+    // Tamper 2: Attacker substitutes publicKeyPem while keeping original publicKeyFingerprintSha256
+    const attackerKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const attackerPem = attackerKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString().trim();
+    assert.equal(
+      verifyDestructionCertificate({ ...cert, publicKeyPem: attackerPem }),
+      false,
+    );
+
+    // Tamper 3: Zero sanitized files reported
+    assert.equal(
+      verifyDestructionCertificate({ ...cert, filesSanitized: 0 }),
+      false,
+    );
+
+    // Tamper 4: Mismatched trust-anchor fingerprint
+    assert.equal(
+      verifyDestructionCertificate(cert, {
+        expectedPublicKeyFingerprintSha256: '0'.repeat(64),
+      }),
+      false,
+    );
+  } finally {
+    if (prevTmpdir === undefined) delete process.env['TMPDIR'];
+    else process.env['TMPDIR'] = prevTmpdir;
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

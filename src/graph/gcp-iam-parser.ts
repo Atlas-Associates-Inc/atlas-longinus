@@ -193,6 +193,7 @@ function value(attributes: Attributes, key: string, nested = false, locals?: Rea
 
 /** Extract disjoint brace blocks matching `blockName { ... }` outside quoted strings. */
 function extractNamedBlocks(text: string, blockName: string): Array<{ start: number; body: string }> {
+  if (!text.includes(blockName) || !text.includes('{')) return [];
   const blocks: Array<{ start: number; body: string }> = [];
   const bracePairs = buildBraceMap(text, false);
   const re = new RegExp(`\\b${blockName}\\s*\\{`, 'y');
@@ -237,10 +238,38 @@ export function serviceIdentity(expression: string, module: string, accounts: Ma
   return ref ? accounts.get(ref) ?? `identity:${ref}` : undefined;
 }
 
-export function extractTerraformLocals(source: string): Map<string, string> {
+export interface PreparedTerraformUnit {
+  source: string;
+  text: string;
+  hasHeredoc: boolean;
+  lineIndex: (offset: number) => number;
+  blocks: Array<{ offset: number; open: number; close: number; type: string | undefined; name: string | undefined }>;
+}
+
+/**
+ * Strips HCL comments/heredocs, indexes line offsets, and scans top-level Terraform blocks
+ * in a single pass so locals extraction, resource indexing, and IAM parsing share zero redundant work.
+ */
+export function prepareTerraformUnit(source: string): PreparedTerraformUnit {
+  const { text, hasHeredoc } = stripHclCommentsAndHeredocs(source);
+  const lineIndex = createLineIndex(text);
+  const blocks = Array.from(scanTerraformBlocks(text)).map((b) => ({
+    offset: b.offset,
+    open: b.open,
+    close: b.close,
+    type: b.type,
+    name: b.name,
+  }));
+  return { source, text, hasHeredoc, lineIndex, blocks };
+}
+
+export function extractTerraformLocals(sourceOrUnit: string | PreparedTerraformUnit): Map<string, string> {
   const locals = new Map<string, string>();
-  const { text } = stripHclCommentsAndHeredocs(source);
-  for (const { open, close, type } of scanTerraformBlocks(text)) {
+  const text = typeof sourceOrUnit === 'string'
+    ? stripHclCommentsAndHeredocs(sourceOrUnit).text
+    : sourceOrUnit.text;
+  const blocks = typeof sourceOrUnit === 'string' ? scanTerraformBlocks(text) : sourceOrUnit.blocks;
+  for (const { open, close, type } of blocks) {
     if (close < 0 || type) continue;
     const prefix = text.slice(Math.max(0, open - 32), open);
     if (!/(?:^|[\s}])locals\s*$/.test(prefix)) continue;
@@ -302,13 +331,20 @@ export function* scanTerraformBlocks(text: string): Generator<{
   }
 }
 
-export function parseTerraform(source: string, file: string, moduleLocals?: ReadonlyMap<string, string>): GraphResult {
-  const graph = emptyGraph(), { text, hasHeredoc } = stripHclCommentsAndHeredocs(source), module = dirname(file);
-  const fileLocals = extractTerraformLocals(source);
+export function parseTerraform(
+  source: string,
+  file: string,
+  moduleLocals?: ReadonlyMap<string, string>,
+  preparedUnit?: PreparedTerraformUnit,
+): GraphResult {
+  const unit = preparedUnit ?? prepareTerraformUnit(source);
+  const graph = emptyGraph();
+  const module = dirname(file);
+  const { text, hasHeredoc, lineIndex, blocks } = unit;
+  const fileLocals = extractTerraformLocals(unit);
   const locals = moduleLocals ? resolveTerraformLocals(new Map([...moduleLocals, ...fileLocals])) : fileLocals;
-  const lineIndex = createLineIndex(text);
   const resources: Resource[] = [];
-  for (const { offset, open, close, type, name } of scanTerraformBlocks(text)) {
+  for (const { offset, open, close, type, name } of blocks) {
     if (close < 0) {
       addFinding(graph, file, lineIndex(open), 'scan/invalid-input', 'high',
         'Unbalanced Terraform block', 'The input could not be completely parsed.', 'Unclosed Terraform block');

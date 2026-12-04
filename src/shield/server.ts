@@ -8,7 +8,7 @@ import { scanDirectory } from '../graph/attack-graph.ts';
 import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
 import { proposeRemediations } from '../report/remediation.ts';
 import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
-import { executeDefensiveAudit, scanPortfolioDirectory } from './geminiAnalyzer.ts';
+import { executeDefensiveAudit, executeDefensiveAuditWithGraph, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { buildSarifReport } from './sarif.ts';
 import { resolveSafeTargetDirectory, SafeClientError } from './scanner.ts';
 import type { AnalysisMode } from './types.ts';
@@ -813,15 +813,17 @@ export function createLonginusServer(options?: LonginusServerOptions): http.Serv
         const { targetPath, audience, lang, emitPatch, excludeFixtures } = parsed.data;
         const canonicalTarget = await resolveSafeTargetDirectory(targetPath);
         const excludeRelativePrefixes = excludeFixtures ? ['test'] : undefined;
-        const report = await executeDefensiveAudit({
+        const { report, cloudGraph } = await executeDefensiveAuditWithGraph({
           targetPath: canonicalTarget,
           mode: 'deterministic',
           ...(excludeRelativePrefixes ? { excludeRelativePrefixes } : {}),
         });
-        const graph = scanDirectory(
-          canonicalTarget,
-          excludeFixtures ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
-        );
+        const graph =
+          cloudGraph ??
+          scanDirectory(
+            canonicalTarget,
+            excludeFixtures ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
+          );
         const remediations = emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, lang, audience, {
           shieldReport: report,

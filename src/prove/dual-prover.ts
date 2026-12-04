@@ -2,13 +2,9 @@ import { spawn } from 'node:child_process';
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import {
-  dod522022mSanitizeDirectory,
-  fernetEncrypt,
-  generateFernetKey,
-} from '../airlock/destruction-certificate.ts';
+import { dod522022mSanitizeDirectory } from '../airlock/destruction-certificate.ts';
 import { redactSecrets, sanitizeTelemetry } from '../airlock/sanitizer.ts';
-import type { DualProverVerdict, GraphResult, LaneVerdict, ProverLane, ProverMode } from '../types.ts';
+import type { AdmiraltyRating, DualProverVerdict, GraphResult, LaneVerdict, ProverLane, ProverMode } from '../types.ts';
 
 export interface ProverContext {
   lane: ProverLane;
@@ -24,6 +20,8 @@ export interface ProverOptions {
   /** Supplying runners disables all implicit live adapters, including missing lanes. */
   runners?: Partial<Record<ProverLane, ProverRunner>>;
   timeoutMs?: number;
+  /** Enforces Admiralty evidence grounding against GraphResult nodes/files/rules when input is a GraphResult. */
+  enforceGraphEvidenceGrounding?: boolean;
 }
 
 const ARGON_MODEL = 'gemini-4-argon-high';
@@ -73,8 +71,66 @@ function laneMetadata(lane: ProverLane): Pick<LaneVerdict, 'family' | 'model'> {
     : { family: 'google', model: googleModelForLane(lane, false) };
 }
 
-function errorVerdict(lane: ProverLane, rationale: string): LaneVerdict {
-  return { ...laneMetadata(lane), status: 'ERROR', rationale };
+function errorVerdict(lane: ProverLane, rationale: string, admiraltyRating: AdmiraltyRating = 'E5'): LaneVerdict {
+  return { ...laneMetadata(lane), status: 'ERROR', rationale, admiraltyRating };
+}
+
+function collectGraphAnchors(graph: GraphResult): string[] {
+  const anchors = new Set<string>();
+  const addAnchor = (raw: string | undefined): void => {
+    if (!raw) return;
+    const trimmed = raw.trim();
+    if (trimmed.length >= 3) anchors.add(trimmed);
+  };
+  for (const finding of graph.findings) {
+    addAnchor(finding.id);
+    addAnchor(finding.ruleId);
+    addAnchor(finding.location?.file);
+  }
+  for (const node of graph.nodes) {
+    addAnchor(node.id);
+    addAnchor(node.label);
+    addAnchor(node.location?.file);
+  }
+  for (const edge of graph.edges) {
+    addAnchor(edge.id);
+    addAnchor(edge.from);
+    addAnchor(edge.to);
+  }
+  for (const p of graph.paths) {
+    addAnchor(p.id);
+  }
+  return Array.from(anchors);
+}
+
+function applyAdmiraltyGrounding(
+  verdict: LaneVerdict,
+  lane: ProverLane,
+  graphAnchors: readonly string[] | undefined,
+  enforceGrounding: boolean,
+): LaneVerdict {
+  if (verdict.status === 'ERROR') {
+    return { ...verdict, admiraltyRating: 'E5' };
+  }
+  if (verdict.status === 'PASS') {
+    return { ...verdict, admiraltyRating: graphAnchors !== undefined ? 'B2' : 'C3' };
+  }
+  if (graphAnchors === undefined) {
+    return { ...verdict, admiraltyRating: 'C3' };
+  }
+  if (graphAnchors.length === 0 || !enforceGrounding) {
+    return { ...verdict, admiraltyRating: 'B2' };
+  }
+  const citedCorpus = [...(verdict.proof?.evidence ?? []), verdict.rationale].join('\n');
+  const isGrounded = graphAnchors.some((anchor) => citedCorpus.includes(anchor));
+  if (!isGrounded) {
+    return errorVerdict(
+      lane,
+      'Prover BLOCKER cited ungrounded evidence absent from the supplied GraphResult (Admiralty E5).',
+      'E5',
+    );
+  }
+  return { ...verdict, admiraltyRating: 'A1' };
 }
 
 function outputText(text: string): string {
@@ -184,10 +240,55 @@ function requiredEnvironment(name: string): string {
   return value;
 }
 
-async function googleRest(prompt: string, context: ProverContext, backend: 'gemini' | 'vertex'): Promise<string> {
+async function googleRest(
+  prompt: string,
+  context: ProverContext,
+  backend: 'gemini' | 'vertex' | 'interactions',
+): Promise<string> {
   const model = googleModelForLane(context.lane);
   let endpoint: URL;
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'Atlas-Sovereign-Prover/0.9',
+    'Cache-Control': 'no-store',
+  };
+  if (backend === 'interactions') {
+    headers['x-goog-api-key'] = requiredEnvironment('GEMINI_API_KEY');
+    headers['Api-Revision'] = '2026-05-20';
+    endpoint = new URL('https://generativelanguage.googleapis.com/v1beta/interactions');
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: context.signal,
+      redirect: 'error',
+      body: JSON.stringify({
+        model,
+        store: false,
+        input: prompt,
+        generation_config: { response_mime_type: 'application/json' },
+      }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('Provider request failed.');
+    }
+    const payload: unknown = JSON.parse(await boundedResponse(response));
+    if (!record(payload)) throw new Error('Malformed provider envelope.');
+    if (nonblank(payload.output_text)) return payload.output_text;
+    if (Array.isArray(payload.outputs)) {
+      const texts: string[] = [];
+      for (const item of payload.outputs) {
+        if (!record(item)) continue;
+        if (item.type === 'function_call' || item.type === 'tool_call') {
+          throw new Error('Unexpected provider response part.');
+        }
+        if (item.type === 'thought') continue;
+        if (item.type === 'text' && nonblank(item.text)) texts.push(item.text);
+      }
+      if (texts.length > 0) return texts.join('');
+    }
+    throw new Error('Provider response contained no verdict text.');
+  }
   if (backend === 'gemini') {
     headers['x-goog-api-key'] = requiredEnvironment('GEMINI_API_KEY');
     endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`);
@@ -298,10 +399,8 @@ function subprocess(command: 'agy' | 'codex', args: string[], stdin: string, sig
 async function defaultRunner(prompt: string, context: ProverContext): Promise<unknown> {
   if (context.lane === 'astraUltra') {
     const directory = mkdtempSync(join(tmpdir(), 'atlas-sovereign-codex-'));
-    const fernetKey = generateFernetKey();
     try {
       chmodSync(directory, 0o700);
-      writeFileSync(join(directory, 'prompt.fernet'), fernetEncrypt(prompt, fernetKey), { mode: 0o600, flag: 'wx' });
       const output = join(directory, 'verdict.json');
       writeFileSync(output, '', { mode: 0o600, flag: 'wx' });
       await subprocess('codex', [
@@ -310,19 +409,21 @@ async function defaultRunner(prompt: string, context: ProverContext): Promise<un
       ], prompt, context.signal);
       const stat = lstatSync(output);
       if (!stat.isFile() || stat.size > MAX_RESPONSE_BYTES) throw new Error('Invalid prover output file.');
-      return readFileSync(output, 'utf8');
+      const rawBuf = readFileSync(output);
+      try {
+        return rawBuf.toString('utf8');
+      } finally {
+        rawBuf.fill(0);
+      }
     } finally {
-      fernetKey.fill(0);
       dod522022mSanitizeDirectory(directory);
     }
   }
   const backend = process.env.ATLAS_GEMINI_BACKEND ?? 'gemini';
   if (backend === 'agy') {
     const directory = mkdtempSync(join(tmpdir(), 'atlas-sovereign-agy-'));
-    const fernetKey = generateFernetKey();
     try {
       chmodSync(directory, 0o700);
-      writeFileSync(join(directory, 'prompt.fernet'), fernetEncrypt(prompt, fernetKey), { mode: 0o600, flag: 'wx' });
       const promptPath = join(directory, 'prompt.md'), schemaPath = join(directory, 'schema.json');
       writeFileSync(promptPath, prompt, { mode: 0o600, flag: 'wx' });
       writeFileSync(schemaPath, JSON.stringify(verdictSchema), { mode: 0o600, flag: 'wx' });
@@ -335,11 +436,12 @@ async function defaultRunner(prompt: string, context: ProverContext): Promise<un
       if (!record(envelope)) throw new Error('Malformed agy envelope.');
       return envelope.structured_output ?? envelope.response;
     } finally {
-      fernetKey.fill(0);
       dod522022mSanitizeDirectory(directory);
     }
   }
-  if (backend !== 'gemini' && backend !== 'vertex') throw new Error('Unsupported Gemini backend.');
+  if (backend !== 'gemini' && backend !== 'vertex' && backend !== 'interactions') {
+    throw new Error('Unsupported Gemini backend.');
+  }
   return googleRest(prompt, context, backend);
 }
 
@@ -384,9 +486,13 @@ export async function runProver(input: GraphResult | string, options: ProverOpti
   } catch {
     telemetry = undefined;
   }
-  const [first, second] = telemetry === undefined
+  const graphAnchors = typeof input === 'string' ? undefined : collectGraphAnchors(input);
+  const enforceGrounding = options.enforceGraphEvidenceGrounding !== false;
+  const [rawFirst, rawSecond] = telemetry === undefined
     ? laneNames.map((lane) => errorVerdict(lane, 'Prover input or timeout configuration was invalid.'))
     : await Promise.all(laneNames.map((lane) => runLane(lane, mode, telemetry, options)));
+  const first = applyAdmiraltyGrounding(rawFirst, laneNames[0], graphAnchors, enforceGrounding);
+  const second = applyAdmiraltyGrounding(rawSecond, laneNames[1], graphAnchors, enforceGrounding);
   // A reproducible exploit is sufficient; an unavailable peer cannot vote it away.
   const status = [first, second].some((lane) => lane.status === 'BLOCKER') ? 'BLOCKER'
     : [first, second].some((lane) => lane.status === 'ERROR') ? 'ERROR' : 'PASS';

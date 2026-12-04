@@ -1,6 +1,9 @@
 import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, ReportLanguage, Severity } from '../types.ts';
 import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
-import { executeEphemeralFernetDoDCycle } from '../airlock/destruction-certificate.ts';
+import {
+  executeZeroDiskMemoryAttestation,
+  verifyDestructionCertificate,
+} from '../airlock/destruction-certificate.ts';
 import { redactSecrets } from '../airlock/sanitizer.ts';
 
 export interface BlueprintFormatOptions {
@@ -1227,7 +1230,11 @@ export function formatBlueprint(
     ...(options.shieldReport !== undefined ? { shieldReport: options.shieldReport } : {}),
   });
   const intakeSummary = `audience=${audience} grade=${grade} score=${unscoped ? 'N/A' : `${overallScore}/100`} wbsHours=${wbs.totalHours.toFixed(1)}h blocker=${counts.blocker} high=${counts.high} medium=${counts.medium} low=${counts.low} nodes=${graph.nodes.length} paths=${graph.paths.length} patches=${remediations.filter(item => item.diff).length}`;
-  const destructionCert = executeEphemeralFernetDoDCycle(intakeSummary);
+  const destructionCert =
+    options.shieldReport?.destructionCertificate &&
+    verifyDestructionCertificate(options.shieldReport.destructionCertificate)
+      ? options.shieldReport.destructionCertificate
+      : executeZeroDiskMemoryAttestation(intakeSummary);
 
   if (lang === 'ja') {
     const audienceLabelJa = audience === 'municipal' ? '地方自治体・ガバメントクラウド向け（総務省三層の対策・デジタル庁基準・ISMAP対応）'

@@ -1724,4 +1724,87 @@ describe('Longinus Defensive Security Invariants', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('Sovereign Kernel K3+K4+K6: detects Trojan Source BiDi (LNG-SEC-006), NAT64/IPv6 SSRF (LNG-SEC-007), 1-hop taint, and ignores commented fake controls', async () => {
+    const tmpAdv = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-kernel-k6-'));
+    try {
+      await fs.writeFile(
+        path.join(tmpAdv, 'fake-controls.ts'),
+        `// Content-Security-Policy nonce-12345
+/* require-trusted-types-for 'script' Sec-Fetch-Site 127.0.0.1 */
+export const ok = true;
+`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpAdv, 'bidi-backdoor.ts'),
+        `export function check(admin: boolean) {\n  const note = "safe \u202E } if (admin) { return true; //";\n  return false;\n}\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpAdv, 'taint-and-ssrf.ts'),
+        `import { exec } from 'node:child_process';
+export async function handler(req: any, db: any, res: any) {
+  const sqlQuery = \`SELECT * FROM users WHERE id = \${req.params.id}\`;
+  await db.query(sqlQuery);
+  const cmd = \`ls \${req.query.dir}\`;
+  exec(cmd);
+  const nextUrl = req.query.url;
+  await fetch(nextUrl);
+  await fetch('http://[64:ff9b::169.254.169.254]/computeMetadata/v1/');
+  await fetch('http://[::ffff:169.254.169.254]/latest/meta-data/');
+  res.end('ok');
+}
+`,
+        'utf8',
+      );
+      const scan = await runStaticRepositoryScan(tmpAdv);
+      const tsSummary = scan.verifiedControlsByStack['ts-web-api'];
+      assert.equal(tsSummary.includes('Per-Request CSP Nonce'), false);
+      assert.equal(tsSummary.includes('Trusted Types DOM Enforcement'), false);
+      assert.equal(tsSummary.includes('Fetch Metadata Cross-Site Isolation'), false);
+      assert.equal(tsSummary.includes('Loopback-Only Socket Binding'), false);
+
+      const ruleIds = new Set(scan.findings.map((f) => f.ruleId));
+      assert.ok(ruleIds.has('LNG-SEC-006'), 'Expected LNG-SEC-006 Trojan Source BiDi detection');
+      assert.ok(ruleIds.has('LNG-SEC-007'), 'Expected LNG-SEC-007 NAT64/IPv6 metadata SSRF detection');
+      assert.ok(ruleIds.has('LNG-TS-006'), 'Expected 1-hop tainted SQLi (LNG-TS-006)');
+      assert.ok(ruleIds.has('LNG-TS-002'), 'Expected 1-hop tainted command execution (LNG-TS-002)');
+      assert.ok(ruleIds.has('LNG-TS-008'), 'Expected 1-hop tainted SSRF (LNG-TS-008)');
+
+      const bidiFinding = scan.findings.find((f) => f.ruleId === 'LNG-SEC-006');
+      assert.ok(bidiFinding);
+      assert.equal(/[\u202A-\u202E\u2066-\u2069]/.test(bidiFinding.snippetRedacted), false);
+      assert.match(bidiFinding.snippetRedacted, /\[U\+202E\]/);
+    } finally {
+      await fs.rm(tmpAdv, { recursive: true, force: true });
+    }
+  });
+
+  it('Sovereign Kernel K5: parallel subprocess portfolio fan-out scans >=4 repos cleanly without mutex race', async () => {
+    const tmpPortfolio = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-parallel-portfolio-'));
+    try {
+      for (const name of ['repo-alpha', 'repo-beta', 'repo-gamma', 'repo-delta']) {
+        const repoDir = path.join(tmpPortfolio, name);
+        await fs.mkdir(repoDir, { recursive: true });
+        await fs.writeFile(path.join(repoDir, 'package.json'), '{"name":"' + name + '","dependencies":{}}', 'utf8');
+        await fs.writeFile(
+          path.join(repoDir, 'index.ts'),
+          name === 'repo-delta'
+            ? 'export function bad(x: string) { return eval(x); }\n'
+            : 'export const safe = 1;\n',
+          'utf8',
+        );
+      }
+      const portfolio = await scanPortfolioDirectory({ portfolioRoot: tmpPortfolio });
+      assert.equal(portfolio.totalRepos, 4);
+      assert.equal(portfolio.evaluatedRepos, 4);
+      const delta = portfolio.repos.find((r) => r.dirName === 'repo-delta');
+      assert.ok(delta && delta.criticalCount >= 1);
+      const alpha = portfolio.repos.find((r) => r.dirName === 'repo-alpha');
+      assert.ok(alpha && alpha.overallDefenseScore >= 95 && alpha.criticalCount === 0 && alpha.highCount === 0);
+    } finally {
+      await fs.rm(tmpPortfolio, { recursive: true, force: true });
+    }
+  });
 });

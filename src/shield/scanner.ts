@@ -847,8 +847,12 @@ export async function runStaticRepositoryScan(
             }
           }
 
-          // Evaluate positive controls & static rules strictly on full-file-redacted text
-          detectVerifiedControls(safeRelPath, redaction.redactedText, verifiedControlsByStack);
+          // Evaluate positive controls strictly on comment-stripped text so commented keywords cannot spoof controls
+          detectVerifiedControls(
+            safeRelPath,
+            stripCommentsForControlVerification(safeRelPath, redaction.redactedText),
+            verifiedControlsByStack,
+          );
 
           const ctx: FileContext = {
             relativePath: safeRelPath,
@@ -1237,6 +1241,69 @@ function buildRepoScanContext(params: {
     publicHostingRewriteFunctions,
     orphanDirectories,
   };
+}
+
+const HASH_COMMENT_EXTS = new Set([
+  '.py', '.sh', '.yaml', '.yml', '.tf', '.tfvars', '.gql', '.graphql', '.rules', '.rb',
+]);
+
+/**
+ * Strips comments in a single O(N) pass while keeping string literals and regexes intact
+ * so commented-out keywords (`// Content-Security-Policy nonce-`) never grant fake controls.
+ */
+function stripCommentsForControlVerification(relPath: string, content: string): string {
+  const baseName = path.posix.basename(relPath);
+  const ext = path.posix.extname(baseName).toLowerCase();
+  if (
+    baseName === 'Dockerfile' ||
+    baseName.startsWith('Dockerfile.') ||
+    baseName === '.gitignore' ||
+    HASH_COMMENT_EXTS.has(ext)
+  ) {
+    return content
+      .split(/\r?\n/)
+      .map((line) => (line.trimStart().startsWith('#') ? '' : line.replace(/#.*$/, '')))
+      .join('\n');
+  }
+
+  let out = '';
+  let quote: string | null = null;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i]!;
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < content.length) {
+        out += content[i + 1]!;
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    const prev = i > 0 ? content[i - 1]! : '\n';
+    if (ch === '/' && content[i + 1] === '/' && prev !== ':' && prev !== '\\' && prev !== '/') {
+      while (i < content.length && content[i] !== '\n') i += 1;
+      if (i < content.length) out += '\n';
+      continue;
+    }
+    if (ch === '/' && content[i + 1] === '*') {
+      i += 2;
+      while (i < content.length && !(content[i] === '*' && content[i + 1] === '/')) {
+        if (content[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 1;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 function detectVerifiedControls(
