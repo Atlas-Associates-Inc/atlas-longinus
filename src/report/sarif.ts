@@ -1,11 +1,20 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { DualProverVerdict, GraphResult, Remediation, SarifLog, Severity } from '../types.ts';
 import { displayText } from './formatter.ts';
+
+const DEFAULT_TOOL_VERSION: string = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.9.0';
+  } catch {
+    return '0.9.0';
+  }
+})();
 
 const level = (severity: Severity): 'error' | 'warning' | 'note' =>
   severity === 'blocker' || severity === 'high' ? 'error' : severity === 'medium' ? 'warning' : 'note';
 
-export function toSarif(graph: GraphResult, version = '0.1.0', prover?: DualProverVerdict, remediations: Remediation[] = []): SarifLog {
+export function toSarif(graph: GraphResult, version = DEFAULT_TOOL_VERSION, prover?: DualProverVerdict, remediations: Remediation[] = []): SarifLog {
   const ids = [...new Set(graph.findings.map(finding => finding.ruleId))].sort();
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
