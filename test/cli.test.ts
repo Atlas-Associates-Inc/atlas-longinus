@@ -629,6 +629,24 @@ test('Zero-Disk RAM-only attestation performs 0 temp writes and verifyDestructio
       }),
       false,
     );
+
+    // Tamper 5 (CVE-2026-143948 defense): Encrypted PEM / Proc-Type headers fail closed via DER SPKI gate without OpenSSL PEM prompt
+    const encryptedHeaderPem = [
+      '-----BEGIN ',
+      'ENCRYPTED ',
+      'PRIVATE KEY-----\n',
+      Buffer.alloc(64, 0x41).toString('base64'),
+      '\n-----END ',
+      'ENCRYPTED ',
+      'PRIVATE KEY-----',
+    ].join('');
+    const procTypePem = [
+      '-----BEGIN PUBLIC KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF\n\n',
+      Buffer.alloc(64, 0x42).toString('base64'),
+      '\n-----END PUBLIC KEY-----',
+    ].join('');
+    assert.equal(verifyDestructionCertificate({ ...cert, publicKeyPem: encryptedHeaderPem }), false);
+    assert.equal(verifyDestructionCertificate({ ...cert, publicKeyPem: procTypePem }), false);
   } finally {
     if (prevTmpdir === undefined) delete process.env['TMPDIR'];
     else process.env['TMPDIR'] = prevTmpdir;

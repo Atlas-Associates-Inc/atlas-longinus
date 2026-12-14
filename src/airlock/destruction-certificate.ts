@@ -62,6 +62,8 @@ const RAM_SANITIZATION_STANDARD =
   'Zero-Disk RAM-Only DoD 5220.22-M (3-Pass Buffer Wipe: 0x00 -> 0xFF -> CSPRNG; 0 SSD Writes)' as const;
 const SIGNATURE_ALGORITHM = 'ECDSA-P256-SHA256 (NIST P-256 / prime256v1)' as const;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const STRICT_SPKI_PUBLIC_KEY_PEM_RE =
+  /^-----BEGIN PUBLIC KEY-----\r?\n([A-Za-z0-9+/=\r\n]{40,512})\r?\n-----END PUBLIC KEY-----$/;
 const ALLOWED_PAYLOAD_KEYS = new Set([
   'certificateId',
   'issuedAt',
@@ -343,7 +345,22 @@ export function verifyDestructionCertificate(
       return false;
     }
 
-    const pubKey = crypto.createPublicKey(cert.publicKeyPem);
+    if (typeof cert.publicKeyPem !== 'string' || cert.publicKeyPem.length > 600) {
+      return false;
+    }
+    const pemMatch = STRICT_SPKI_PUBLIC_KEY_PEM_RE.exec(cert.publicKeyPem.trim());
+    if (!pemMatch) {
+      return false;
+    }
+    const candidateSpkiDer = Buffer.from(pemMatch[1]!.replace(/\s+/g, ''), 'base64');
+    if (candidateSpkiDer.length < 32 || candidateSpkiDer.length > 256) {
+      return false;
+    }
+    const pubKey = crypto.createPublicKey({
+      key: candidateSpkiDer,
+      format: 'der',
+      type: 'spki',
+    });
     if (pubKey.asymmetricKeyType !== 'ec') {
       return false;
     }
