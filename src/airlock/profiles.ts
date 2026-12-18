@@ -61,7 +61,9 @@ export function getAirlockProfile(id: unknown): AirlockProfile | undefined {
 /** Templates for caller-installed upstream programs; no installation checks or execution. */
 export function buildMcpConfig(options: { profiles?: readonly AirlockProfileId[]; client?: McpConfigClient } = {}) {
   const client = options.client === undefined ? 'gemini' : options.client;
-  if (client !== 'agy' && client !== 'gemini') throw new Error('Unknown MCP config client.');
+  if (client !== 'agy' && client !== 'gemini' && client !== 'claude' && client !== 'cursor') {
+    throw new Error('Unknown MCP config client.');
+  }
   if (options.profiles !== undefined && !Array.isArray(options.profiles)) throw new Error('Invalid airlock profiles.');
   const selected = options.profiles?.length ? options.profiles : AIRLOCK_PROFILES.map(profile => profile.id);
   const mcpServers: Record<string, { command: string; args: string[] }> = {};

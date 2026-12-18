@@ -1,5 +1,6 @@
 import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, ReportLanguage, Severity } from '../types.ts';
 import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
+import type { UpdatePreflightReport } from '../shield/update-preflight.ts';
 import {
   executeZeroDiskMemoryAttestation,
   verifyDestructionCertificate,
@@ -8,6 +9,7 @@ import { redactSecrets } from '../airlock/sanitizer.ts';
 
 export interface BlueprintFormatOptions {
   shieldReport?: AuditReport;
+  updateReport?: UpdatePreflightReport;
 }
 
 export interface ConsultingWorkItem {
@@ -1361,6 +1363,12 @@ export function formatBlueprint(
       '- **社内専属コンサルAI即時構築（Apache-2.0、¥0／完全無料）**: `LONGINUS` を自社の AI エージェントに読み込ませるだけで、外部コンサルティングファームを一切不要にする社内専属コンサルAIを即座に構築できます。',
       '- **🏛️ 地方自治体・公共機関向け（財政課・議会予算要求＆委託先SIer指示用）**: 上記マッピング表を「総務省ガイドライン（三層の対策・β\'モデル）・デジタル庁ガバメントクラウド利用基準・ISMAP」適合根拠および庁内稟議・SIer是正指示書としてそのまま転記可能です。',
       '- **🏢 中小企業・ひとり情シス向け（大手取引先・金融機関・補助金提出用）**: 上記マッピング表を「経済産業省サプライチェーン対策評価制度・IPA情報セキュリティ5か条・個人情報保護法第23条（安全管理措置）」の取引先提出用回答シートとしてそのまま活用可能です。',
+      '- **🧠 推奨最高峰 AI モデル編成（脆弱性 × 依存制約の同時最適解用）**: 複数ロックファイル・OSV CVE・非破壊制約を破綻なく同時解決するため、**`Orchestrator (Carbon)` (`gemini-pro-orchestrator`) / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)` (`Claude Code`)**（主力横断: `Orchestrator (Neon)` / `Claude Sonnet`）を推奨します（軽量低推論モデルは非推奨）。',
+      ...(options.updateReport
+        ? [
+            `- **📦 /update 依存・フレームワーク最適化サマリ**: 検出スタック \`${Object.keys(options.updateReport.detectedStacks).join(', ') || 'none'}\` · フレームワーク \`${options.updateReport.detectedFrameworks.join(', ') || 'generic'}\` · OSV走査 ${options.updateReport.osvAudit.scannedPackages} 件（Tier A 安全掃除候補 ${options.updateReport.cleanup.safeAutoDelete.length} 件 / Tier B 要確認キャッシュ ${options.updateReport.cleanup.reclaimableCaches.length} 件）`,
+          ]
+        : []),
       `- **Redacted Sprint Intake Summary**: \`${intakeSummary}\``,
       '',
       '## 8. 米国国防総省規格 DoD 5220.22-M 消去＆ECDSA P-256 暗号署名入りデータ破棄証明書',
@@ -1496,6 +1504,12 @@ export function formatBlueprint(
     '- **Instant In-House Consulting AI (Apache-2.0, $0 / Free)**: Load `LONGINUS` into your company\'s AI agent to instantly build an enterprise, municipal, or SME Cloud/DX/AI consulting AI in-house, making external consulting firms completely unnecessary.',
     '- **Municipal & Public Sector Deliverable (`--audience municipal`)**: Directly maps findings to Government Cloud data residency, disaster BCP multi-zone HA, and ISMAP controls for budget proposals and vendor RFP verification.',
     '- **SME & Supply-Chain Deliverable (`--audience sme`)**: Provides a plain-language 3-step remediation prescription, FinOps monthly cloud bill protection, and partner security assessment evidence.',
+    '- **Recommended Frontier AI Models (Dependency x Security Optimal Synthesis)**: For solving multi-lockfile SemVer constraints, OSV CVEs, and zero-regression security patches simultaneously, use **`Orchestrator (Carbon)` (`gemini-pro-orchestrator`)**, **`Gemini 4 Carbon (High)`**, or **`Claude Opus 5.5 (High)` (`Claude Code`)** (cross-file workhorse: `Orchestrator (Neon)` / `Claude Sonnet`).',
+    ...(options.updateReport
+      ? [
+          `- **/update Dependency & Cleanup Preflight**: Stacks \`${Object.keys(options.updateReport.detectedStacks).join(', ') || 'none'}\` · Frameworks \`${options.updateReport.detectedFrameworks.join(', ') || 'generic'}\` · ${options.updateReport.osvAudit.scannedPackages} locked packages indexed (Tier A temp ${options.updateReport.cleanup.safeAutoDelete.length} / Tier B caches ${options.updateReport.cleanup.reclaimableCaches.length})`,
+        ]
+      : []),
     `- **Redacted Sprint Intake Summary**: \`${intakeSummary}\``,
     '',
     '## 8. DoD 5220.22-M 3-Pass Sanitization & ECDSA P-256 Signed Certificate of Data Destruction',

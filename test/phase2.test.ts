@@ -83,10 +83,16 @@ test('OSS governance documents are bilingual, safe UTF-8 files and preserve repo
     'gemini-3.8-flash-low',
   ];
   const hasUnsupportedModelToken = (text: string): boolean => {
-    const stripped = text.replace(
-      /(?<!-)\bgemini(?:-3\.8-flash-(?:high|medium|low)|\s+3\.8\s+flash(?:\s+(?:high|medium|low))?)\b(?!-)/gi,
-      '',
-    );
+    const stripped = text
+      .replace(
+        /(?<!-)\bgemini(?:-3\.8-flash-(?:high|medium|low)|\s+3\.8\s+flash(?:\s+(?:high|medium|low))?)\b(?!-)/gi,
+        '',
+      )
+      .replace(
+        /(?<!-)\b(?:claude-opus-5-5-high|Claude\s+Opus\s+5\.5(?:\s*\(High\))?|Claude\s+Sonnet(?:\s*\(Extended\s+Thinking\))?|Claude\s+Code)\b(?!-)/g,
+        '',
+      )
+      .replace(/--client\s+(?:agy\|)?claude(?:\|gemini\|cursor)?|`claude`/g, '');
     return /\b(?:claude|anthropic|fable|opus|sonnet|haiku|nano|mini|lite|flash|argon-(?:low|medium)|carbon-low|neon-low)\b/i.test(stripped);
   };
   const atlasSource = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(join(root, 'ATLAS.md')));
@@ -125,7 +131,7 @@ test('OSS governance documents are bilingual, safe UTF-8 files and preserve repo
   for (const model of periodicTableModels) {
     assert.equal(hasUnsupportedModelToken(model), false, `Periodic table model must pass: ${model}`);
   }
-  assert.equal(hasUnsupportedModelToken('Approved: Gemini 3.8 Flash High, gemini-3.8-flash-high, gemini-pro-orchestrator-argon, gemini-pro-orchestrator, gemini-pro-orchestrator-neon, gemini-4-argon-high, gemini-4-carbon-high, gemini-4-neon-xhigh, gemini-4-hydrogen-xhigh, gpt-6-astra.'), false);
+  assert.equal(hasUnsupportedModelToken('Approved: Gemini 3.8 Flash High, gemini-3.8-flash-high, gemini-pro-orchestrator-argon, gemini-pro-orchestrator, gemini-pro-orchestrator-neon, gemini-4-argon-high, gemini-4-carbon-high, gemini-4-neon-xhigh, gemini-4-hydrogen-xhigh, gpt-6-astra, Claude Opus 5.5 (High), claude-opus-5-5-high, Claude Sonnet, Claude Sonnet (Extended Thinking), Claude Code.'), false);
   for (const token of ['flash', 'gemini-3.8-flash', 'flash-lite', 'flash-low', 'flash-medium', 'gemini-3.8-flash-high-lite', 'claude-gemini-3.8-flash-high', 'lite', 'mini', 'nano', 'argon-low', 'argon-medium', 'carbon-low', 'neon-low', 'claude', 'anthropic', 'fable', 'opus', 'sonnet', 'haiku']) {
     assert.equal(hasUnsupportedModelToken(token), true, token);
   }

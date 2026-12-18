@@ -57,7 +57,8 @@ export interface StaticRule {
   verificationHint: string;
 }
 
-const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const JS_TS_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro']);
+const PHP_EXTS = new Set(['.php', '.phtml', '.php8', '.inc']);
 
 function isNonProductionOrTemplateFile(ctx: FileContext): boolean {
   const rel = ctx.relativePath;
@@ -96,6 +97,47 @@ function isNonProductionOrTemplateFile(ctx: FileContext): boolean {
     base === 'firebase_options.dart'
   ) {
     return true;
+  }
+  return false;
+}
+
+interface PhpTaintedVars {
+  phpVars: Set<string>;
+}
+
+const PHP_UNTRUSTED_INPUT_RE =
+  /(?:\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|\$_SERVER\s*\[\s*['"](?:QUERY_STRING|REQUEST_URI|PATH_INFO|HTTP_[^'"]+)['"]\s*\]|\$request->(?:input|query|post|get|all|route)\s*\()/;
+const PHP_VAR_ASSIGN_RE = /^\s*(\$[A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);/;
+
+function collectPhpTaintedVars(lines: readonly string[]): PhpTaintedVars {
+  const phpVars = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = (lines[i] ?? '').trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('*')) continue;
+    const assign = trimmed.match(PHP_VAR_ASSIGN_RE);
+    if (!assign?.[1] || !assign[2]) continue;
+    if (
+      /\b(?:intval|floatval|escapeshellarg|escapeshellcmd|htmlspecialchars|htmlentities|esc_html|esc_attr)\s*\(|\(\s*int\s*\)/.test(
+        assign[2],
+      )
+    ) {
+      continue;
+    }
+    if (PHP_UNTRUSTED_INPUT_RE.test(assign[2])) {
+      phpVars.add(assign[1]);
+    }
+  }
+  return { phpVars };
+}
+
+function containsPhpTaint(line: string, phpVars: ReadonlySet<string>): boolean {
+  if (PHP_UNTRUSTED_INPUT_RE.test(line)) return true;
+  if (phpVars.size === 0) return false;
+  for (const v of phpVars) {
+    if (line.includes(v)) {
+      const escaped = v.replace('$', '\\$');
+      if (new RegExp(`${escaped}\\b`).test(line)) return true;
+    }
   }
   return false;
 }
@@ -807,6 +849,60 @@ function classifyDomSinkLine(
     return true;
   }
 
+  if (/\bv-html\s*=\s*["']/.test(line)) {
+    if (/\b(?:DOMPurify\.sanitize|sanitizeHtml|escapeHtml|sanitize)\s*\(/.test(line)) {
+      return {
+        severityOverride: 'low',
+        rootCauseOverride:
+          'サニタイズ関数を経由していますが、Vue v-html ディレクティブの継続監視対象（Low）に分類しました。',
+      };
+    }
+    return true;
+  }
+
+  const svelteHtmlMatch = line.match(/\{@html\s+([^}]+)\}/);
+  if (svelteHtmlMatch) {
+    const exprText = svelteHtmlMatch[1] ?? '';
+    if (/\b(?:application\/ld\+json|jsonLdString|JSON\.stringify)\b/.test(exprText)) {
+      return false;
+    }
+    if (/\b(?:DOMPurify\.sanitize|sanitizeHtml|escapeHtml|sanitize)\s*\(/.test(exprText)) {
+      return {
+        severityOverride: 'low',
+        rootCauseOverride:
+          'サニタイズ関数を経由していますが、Svelte {@html} の利用箇所として継続監視対象（Low）に分類しました。',
+      };
+    }
+    return true;
+  }
+
+  const astroHtmlMatch = line.match(/\bset:html\s*=\s*\{([^}]+)\}/);
+  if (astroHtmlMatch) {
+    const exprText = astroHtmlMatch[1] ?? '';
+    if (/\b(?:application\/ld\+json|jsonLdString|JSON\.stringify)\b/.test(exprText)) {
+      return false;
+    }
+    if (/\b(?:DOMPurify\.sanitize|sanitizeHtml|escapeHtml|sanitize)\s*\(/.test(exprText)) {
+      return {
+        severityOverride: 'low',
+        rootCauseOverride:
+          'サニタイズ関数を経由していますが、Astro set:html の利用箇所として継続監視対象（Low）に分類しました。',
+      };
+    }
+    return true;
+  }
+
+  if (/\[innerHTML\]\s*=\s*["']/.test(line) || /\bbypassSecurityTrust(?:Html|Script|Style|Url|ResourceUrl)\s*\(/.test(line)) {
+    return true;
+  }
+
+  if (
+    /\.\s*(?:insertAdjacentHTML|createContextualFragment)\s*\(/.test(line) ||
+    /(?:\$|jQuery)\s*\([^)]+\)\s*\.\s*html\s*\(\s*(?!['"]\s*['"]\s*\))[^)]+\)/.test(line)
+  ) {
+    return true;
+  }
+
   const assignMatch = line.match(/\.(?:innerHTML|outerHTML)\s*\+?=\s*(.*)$/);
   if (!assignMatch) return false;
 
@@ -902,6 +998,11 @@ element.textContent = untrustedInput;
         (line) =>
           /(?:^|[^\w.])eval\s*\(/.test(line) ||
           /\bnew\s+Function\s*\(/.test(line) ||
+          /\bvm\.(?:runInNewContext|runInContext|runInThisContext)\s*\(\s*(?!['"`][^'"`]*['"`]\s*[,)])/.test(line) ||
+          /\b(?:Bun\.spawn|Bun\.spawnSync|new\s+Deno\.Command)\s*\([^)]*['"](?:-c|\/c)['"][^)]*`[^`]*\$\{/.test(line) ||
+          (/\bBun\.\$`[^`]*\$\{/.test(line) &&
+            (UNTRUSTED_INPUT_EXPR_RE.test(line) ||
+              Array.from(cmdVars).some((v) => line.includes(`\${${v}`)))) ||
           (/\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/.test(line) &&
             !(isLocalRepoScript && /\bexecSync\s*\(\s*`git\s+/.test(line))) ||
           (!isLocalRepoScript && isSimpleCallWithVar(line, /\b(?:exec|execSync)\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,)]/, cmdVars)),
@@ -1005,7 +1106,9 @@ if (origin && ALLOWED_ORIGINS.has(origin)) {
     owaspAsvs: 'V2.10.4 Secret Segregation',
     appliesTo: (ctx) =>
       !isNonProductionOrTemplateFile(ctx) &&
-      (JS_TS_EXTS.has(ctx.ext) || ctx.baseName.startsWith('.env') || ctx.baseName.startsWith('next.config')),
+      (JS_TS_EXTS.has(ctx.ext) ||
+        ctx.baseName.startsWith('.env') ||
+        /^(?:next|nuxt|svelte|astro|vite)\.config\./.test(ctx.baseName)),
     evaluate: (ctx) => findMatchingLines(ctx, (line) => PUBLIC_ENV_SECRET_RE.test(line)),
     rootCause:
       'NEXT_PUBLIC_ や VITE_ プレフィックス付きの環境変数はフロントエンド JS バンドルに平文埋め込みされるため、全ユーザーに秘密鍵が露出します。',
@@ -1051,6 +1154,7 @@ window.addEventListener('message', (event) => {
         ctx,
         (line) =>
           /\b(?:\$queryRawUnsafe|\$executeRawUnsafe)\s*\(/.test(line) ||
+          /\bsql\.raw\s*\(\s*`\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^`]*\$\{/i.test(line) ||
           /\.\s*(?:query|execute|raw)\s*\(\s*`\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^`]*\$\{/i.test(
             line,
           ) ||
@@ -1564,6 +1668,163 @@ cursor.execute("SELECT id, role FROM accounts WHERE email = %s", (validated_emai
 rows, err := db.QueryContext(ctx, "SELECT id, role FROM accounts WHERE email = $1", validatedEmail)`,
     verificationHint: 'execute(f"...") および db.Query(fmt.Sprintf(...)) が 0 件であることを確認。',
   },
+  {
+    ruleId: 'LNG-PHP-001',
+    title: 'PHP 動的コード評価・OSコマンド実行・Unsafe Deserialization（RCE 露出）',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-78',
+    owaspAsvs: 'V5.3.8 & V5.5.3 PHP Command & Deserialization Defense',
+    appliesTo: (ctx) => PHP_EXTS.has(ctx.ext),
+    evaluate: (ctx) => {
+      const { phpVars } = collectPhpTaintedVars(ctx.redactedLines);
+      return findMatchingLines(ctx, (line) => {
+        if (/(?:^|[^\w>$])eval\s*\(\s*\$/.test(line)) return true;
+        if (
+          /\b(?:exec|shell_exec|system|passthru|popen|proc_open)\s*\(/.test(line) &&
+          !/\b(?:escapeshellarg|escapeshellcmd)\s*\(/.test(line) &&
+          containsPhpTaint(line, phpVars)
+        ) {
+          return true;
+        }
+        if (
+          /\bunserialize\s*\(/.test(line) &&
+          !/allowed_classes['"]?\s*=>\s*false/i.test(line) &&
+          containsPhpTaint(line, phpVars)
+        ) {
+          return true;
+        }
+        return false;
+      });
+    },
+    rootCause:
+      'PHP の eval()・未エスケープな exec/shell_exec・allowed_classes 制限なしの unserialize() へリクエスト入力が渡ると、即座にサーバー権限での任意コード実行（RCE）が成立します。',
+    defensivePatch: `<?php
+// 防御パッチ: unserialize は json_decode() または allowed_classes => false へ置換し、シェル引数は escapeshellarg で固定
+$decoded = json_decode($rawInput, true, 512, JSON_THROW_ON_ERROR);
+$safeArg = escapeshellarg((string) $request->input('target'));`,
+    verificationHint: 'eval($...) および unserialize($untrusted) が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-PHP-002',
+    title: 'PHP / Laravel / WordPress における SQL 文字列補間・結合（SQL 注入露出）',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Tampering',
+    cwe: 'CWE-89',
+    owaspAsvs: 'V5.3.4 PHP / Laravel / WordPress Parameterized SQL',
+    appliesTo: (ctx) => PHP_EXTS.has(ctx.ext),
+    evaluate: (ctx) => {
+      const { phpVars } = collectPhpTaintedVars(ctx.redactedLines);
+      return findMatchingLines(ctx, (line) => {
+        if (
+          /\b(?:mysqli_query|->query|->exec)\s*\([^)]*(?:"[^"]*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^"]*\$|\.\s*\$)/i.test(
+            line,
+          ) &&
+          !/\bprepare\s*\(/.test(line)
+        ) {
+          return true;
+        }
+        if (
+          /\$wpdb->(?:query|get_results|get_row|get_var|get_col)\s*\(/.test(line) &&
+          !/\$wpdb->prepare\s*\(/.test(line) &&
+          (/(?:"[^"]*\$|\.\s*\$)/.test(line) || containsPhpTaint(line, phpVars))
+        ) {
+          return true;
+        }
+        if (
+          /(?:DB::(?:raw|select|statement|unprepared)|->(?:whereRaw|orWhereRaw|selectRaw|orderByRaw|havingRaw))\s*\([^)]*(?:"[^"]*\$\{?[A-Za-z_]|\.\s*\$)/.test(
+            line,
+          )
+        ) {
+          return true;
+        }
+        return false;
+      });
+    },
+    rootCause:
+      'PDO/mysqli、Laravel DB::raw / whereRaw、または WordPress $wpdb->query へプレースホルダ束縛なしで PHP 変数を直接埋め込むと SQL インジェクションが成立します。',
+    defensivePatch: `<?php
+// 防御パッチ (PDO / Laravel / WordPress): 必ずプリペアドステートメント＋束縛バインドを使用
+$stmt = $pdo->prepare('SELECT id, email FROM users WHERE id = :id');
+$stmt->execute(['id' => $validatedId]);
+// Laravel: DB::select('SELECT * FROM users WHERE email = ?', [$email]);
+// WordPress: $wpdb->get_results($wpdb->prepare("SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id));`,
+    verificationHint: 'DB::raw / $wpdb->query 内での変数直展開が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-PHP-003',
+    title: 'PHP / Blade / Twig における未エスケープ出力（XSS 露出）',
+    stack: 'python-go-cloud',
+    severity: 'high',
+    stride: 'Tampering',
+    cwe: 'CWE-79',
+    owaspAsvs: 'V5.3.3 PHP / Blade / Twig Output Encoding',
+    appliesTo: (ctx) => PHP_EXTS.has(ctx.ext) || ctx.ext === '.twig',
+    evaluate: (ctx) => {
+      const { phpVars } = collectPhpTaintedVars(ctx.redactedLines);
+      return findMatchingLines(ctx, (line) => {
+        if (
+          /(?:\becho\b|\bprint\b|<\?=)/.test(line) &&
+          !/\b(?:htmlspecialchars|htmlentities|esc_html|esc_attr|esc_url|wp_kses|urlencode|json_encode|intval)\s*\(|\(\s*int\s*\)/.test(
+            line,
+          ) &&
+          containsPhpTaint(line, phpVars)
+        ) {
+          return true;
+        }
+        if (/\{!!\s*\$[^!]+\s*!!\}/.test(line) && !/\b(?:Purifier::clean|clean|json_encode)\s*\(/.test(line)) {
+          return true;
+        }
+        if (ctx.ext === '.twig' && /\{\{[^}]*\|\s*raw\b/.test(line)) {
+          return true;
+        }
+        return false;
+      });
+    },
+    rootCause:
+      '$_GET/$_POST の未エスケープ echo、Laravel Blade の `{!! $var !!}`、または Twig の `| raw` フィルタは自動エスケープ機構をバイパスし、反射型・格納型 XSS を引き起こします。',
+    defensivePatch: `<?php
+// 防御パッチ: Blade は {{ $var }}、PHP は htmlspecialchars(..., ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')、WordPress は esc_html() を強制
+echo htmlspecialchars((string) $input, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');`,
+    verificationHint: 'Blade の {!! $... !!} および未エスケープ echo が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-PHP-004',
+    title: 'PHP 動的ファイルインクルード (LFI/RFI) または SSL ピア検証無効化',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-98',
+    owaspAsvs: 'V12.3.1 & V10.2.3 PHP File Inclusion & TLS/SSRF Defense',
+    appliesTo: (ctx) => PHP_EXTS.has(ctx.ext),
+    evaluate: (ctx) => {
+      const { phpVars } = collectPhpTaintedVars(ctx.redactedLines);
+      return findMatchingLines(ctx, (line) => {
+        if (/\bCURLOPT_SSL_VERIFYPEER\s*,\s*(?:false|0)\b/i.test(line)) {
+          return true;
+        }
+        if (
+          /\b(?:include|include_once|require|require_once|file_get_contents|readfile|fopen|unlink)\b/.test(line) &&
+          containsPhpTaint(line, phpVars)
+        ) {
+          return true;
+        }
+        return false;
+      });
+    },
+    rootCause:
+      '外部パラメータを include/require/file_get_contents へ渡すとローカルファイル読取・RCE（LFI/SSRF）に直結し、CURLOPT_SSL_VERIFYPEER = false は中間者攻撃を許します。',
+    defensivePatch: `<?php
+// 防御パッチ: allowlist 辞書でテンプレートを厳格選択し、TLS 証明書検証を常に有効化
+const ALLOWED_PAGES = ['home' => __DIR__ . '/views/home.php', 'status' => __DIR__ . '/views/status.php'];
+$pageKey = (string) ($_GET['page'] ?? 'home');
+if (!isset(ALLOWED_PAGES[$pageKey])) { http_response_code(400); exit; }
+require ALLOWED_PAGES[$pageKey];
+curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);`,
+    verificationHint: 'include/require への外部変数直渡しおよび CURLOPT_SSL_VERIFYPEER false が 0 件であることを確認。',
+  },
 
   // =========================================================================
   // 4. Supply-Chain & Secrets (supply-chain-secrets)
@@ -1856,6 +2117,10 @@ export function classifyFileStack(relativePath: string): StackDomain {
     return 'flutter-firebase';
   }
   if (
+    PHP_EXTS.has(ext) ||
+    ext === '.twig' ||
+    base === 'composer.json' ||
+    base === 'composer.lock' ||
     ext === '.py' ||
     ext === '.go' ||
     ext === '.tf' ||
@@ -1867,7 +2132,13 @@ export function classifyFileStack(relativePath: string): StackDomain {
   ) {
     return 'python-go-cloud';
   }
-  if (JS_TS_EXTS.has(ext) || base.startsWith('next.config') || ext === '.html' || ext === '.css') {
+  if (
+    JS_TS_EXTS.has(ext) ||
+    /^(?:next|nuxt|svelte|astro|vite)\.config\./.test(base) ||
+    base === 'angular.json' ||
+    ext === '.html' ||
+    ext === '.css'
+  ) {
     return 'ts-web-api';
   }
   return 'supply-chain-secrets';

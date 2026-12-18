@@ -71,7 +71,7 @@ export interface AirlockDecision {
 }
 
 export type AirlockProfileId = 'scc' | 'secops' | 'firebase' | 'cloudrun' | 'developer-knowledge' | 'prowler' | 'semgrep';
-export type McpConfigClient = 'agy' | 'gemini';
+export type McpConfigClient = 'agy' | 'gemini' | 'claude' | 'cursor';
 
 export interface AirlockProfile {
   id: AirlockProfileId;

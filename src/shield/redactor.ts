@@ -15,13 +15,13 @@ export interface LinePreservingRedactionResult {
  * Supports both SCREAMING_SNAKE_CASE, kebab-case, and camelCase identifiers across all 4 stacks.
  */
 export const SECRET_KEYWORD_GROUP =
-  '(?:PASS(?:WORD|WD)|PWD|DSN|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|REFRESH[_-]?TOKEN|SESSION[_-]?TOKEN|ID[_-]?TOKEN|BEARER[_-]?TOKEN|API[_-]?TOKEN|GITHUB[_-]?TOKEN|SLACK[_-]?TOKEN|CLIENT[_-]?SECRET|MASTER[_-]?KEY|SIGNING[_-]?KEY|ENCRYPTION[_-]?KEY|ADMIN[_-]?KEY|SERVICE[_-]?ROLE|CREDENTIAL|WEBHOOK[_-]?SECRET|DATABASE[_-]?URL|CONNECTION[_-]?STRING)';
+  '(?:PASS(?:WORD|WD)|PWD|DSN|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|REFRESH[_-]?TOKEN|SESSION[_-]?TOKEN|ID[_-]?TOKEN|BEARER[_-]?TOKEN|API[_-]?TOKEN|GITHUB[_-]?TOKEN|SLACK[_-]?TOKEN|CLIENT[_-]?SECRET|MASTER[_-]?KEY|SIGNING[_-]?KEY|ENCRYPTION[_-]?KEY|ADMIN[_-]?KEY|SERVICE[_-]?ROLE|CREDENTIAL|WEBHOOK[_-]?SECRET|DATABASE[_-]?URL|CONNECTION[_-]?STRING|APP[_-]?KEY|AUTH[_-]?KEY|SECURE_AUTH[_-]?KEY|LOGGED_IN[_-]?KEY|NONCE[_-]?KEY)';
 
 /**
  * Shared client-exposed environment variable detector used identically by redactor.ts and rules.ts.
  */
 export const PUBLIC_ENV_SECRET_RE = new RegExp(
-  `\\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC)_(?!(?:FIREBASE|RECAPTCHA|APPCHECK|MAPBOX|GOOGLE_MAPS)_)[A-Za-z0-9_]*${SECRET_KEYWORD_GROUP}[A-Za-z0-9_]*\\b`,
+  `\\b(?:NEXT_PUBLIC|VITE|NUXT_PUBLIC|SVELTEKIT_PUBLIC|ASTRO_PUBLIC|VUE_APP|REACT_APP|EXPO_PUBLIC|GATSBY)_(?!(?:FIREBASE|RECAPTCHA|APPCHECK|MAPBOX|GOOGLE_MAPS)_)[A-Za-z0-9_]*${SECRET_KEYWORD_GROUP}[A-Za-z0-9_]*\\b`,
   'i',
 );
 
@@ -241,10 +241,18 @@ const SECRET_LHS_OPERATOR_RE = new RegExp(
 const QUOTED_STRING_CODE_EXTS = new Set([
   '.ts',
   '.tsx',
+  '.mts',
+  '.cts',
   '.js',
   '.jsx',
   '.mjs',
   '.cjs',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.php',
+  '.phtml',
+  '.inc',
   '.py',
   '.go',
   '.dart',
@@ -254,10 +262,11 @@ const QUOTED_STRING_CODE_EXTS = new Set([
   '.swift',
   '.ex',
   '.exs',
+  '.rb',
 ]);
 
 const SECRET_CALL_FN_GROUP =
-  '(?:\\b(?:setString|Setenv|setenv|putenv|setItem|write|put|setHeader|environ\\.get|environ\\.setdefault|os\\.getenv|getenv)|\\.set)';
+  '(?:\\b(?:setString|Setenv|setenv|putenv|setItem|write|put|setHeader|define|environ\\.get|environ\\.setdefault|os\\.getenv|getenv)|\\.set)';
 
 /**
  * Matches setter or env-default calls passing a secret key name as 1st string arg and literal/expression secret as 2nd arg:

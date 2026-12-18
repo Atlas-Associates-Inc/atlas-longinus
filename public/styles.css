@@ -926,6 +926,170 @@ dialog::backdrop {
   color: var(--emerald-ink);
 }
 
+/* Arc-Style 2-Column Dark Bento Official Tech Catalog */
+.tech-bento-showcase {
+  background: radial-gradient(ellipse 65% 55% at 74% 48%, rgba(56, 189, 248, 0.14), transparent 72%), #070b14;
+  color: #f8fafc;
+  border-radius: var(--radius-lg);
+  border: 1px solid #1e293b;
+  padding: 1.65rem;
+  display: grid;
+  grid-template-columns: minmax(260px, 0.85fr) minmax(0, 1.45fr);
+  gap: 1.5rem;
+  align-items: center;
+  box-shadow: var(--shadow-whisper);
+}
+
+.tech-bento-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid rgba(100, 210, 255, 0.35);
+  background: rgba(100, 210, 255, 0.08);
+  color: #64d2ff;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.tech-bento-title {
+  margin: 0.85rem 0 0.65rem 0;
+  font-size: 1.95rem;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.tech-bento-accent {
+  color: #64d2ff;
+}
+
+.tech-bento-desc {
+  margin: 0 0 1rem 0;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: rgba(248, 250, 252, 0.72);
+}
+
+.tech-bento-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  margin-block-end: 1rem;
+}
+
+.tech-filter-pill {
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(248, 250, 252, 0.78);
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.28rem 0.68rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.tech-filter-pill:hover,
+.tech-filter-active {
+  border-color: rgba(100, 210, 255, 0.55);
+  background: rgba(100, 210, 255, 0.16);
+  color: #64d2ff;
+}
+
+.tech-bento-footnote {
+  margin: 0;
+  font-size: 0.66rem;
+  letter-spacing: 0.16em;
+  color: rgba(248, 250, 252, 0.42);
+}
+
+.tech-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 0.52rem;
+  max-block-size: 360px;
+  overflow-y: auto;
+  padding-inline-end: 0.2rem;
+}
+
+.tech-tile {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  padding: 0.62rem 0.48rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.tech-tile-featured {
+  border-color: rgba(100, 210, 255, 0.52);
+  background: rgba(100, 210, 255, 0.11);
+  box-shadow: 0 0 0 1px rgba(100, 210, 255, 0.18);
+}
+
+.tech-tile-icon {
+  inline-size: 20px;
+  block-size: 20px;
+  flex-shrink: 0;
+}
+
+.tech-tile-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #f8fafc;
+}
+
+.tech-tile-featured .tech-tile-name {
+  color: #64d2ff;
+}
+
+.tech-tile-sub {
+  font-size: 0.62rem;
+  line-height: 1.25;
+  color: rgba(248, 250, 252, 0.56);
+}
+
+.tech-bento-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-block-start: 0.85rem;
+}
+
+.tech-stat-card {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.85rem 0.75rem;
+  text-align: center;
+}
+
+.tech-stat-numeral {
+  font-size: 2.15rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  background: linear-gradient(135deg, #64d2ff, #5271ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.tech-stat-label {
+  margin-block-start: 0.42rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: rgba(248, 250, 252, 0.65);
+}
+
 .patch-head-row {
   display: flex;
   align-items: center;
@@ -988,7 +1152,8 @@ dialog::backdrop {
   .stack-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .dual-layout {
+  .dual-layout,
+  .tech-bento-showcase {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1036,8 +1201,13 @@ dialog::backdrop {
   }
   .preset-group,
   .audit-form,
-  .filter-bar {
+  .filter-bar,
+  .tech-bento-filters {
     display: none;
+  }
+  .tech-bento-grid {
+    max-block-size: none;
+    overflow: visible;
   }
   .isolated-region {
     content-visibility: visible;

@@ -86,6 +86,7 @@ const IGNORED_DIRS = new Set([
   'venv',
   'coverage',
   '.turbo',
+  'vendor',
 ]);
 
 const KNOWN_MEDIA_ARCHIVE_EXTS = new Set([
@@ -747,7 +748,9 @@ export async function runStaticRepositoryScan(
             KEYSTORE_BINARY_EXTS.has(entryExt) ||
             entryExt === '.lock' ||
             entry.name === 'package-lock.json' ||
-            entry.name === 'pnpm-lock.yaml'
+            entry.name === 'pnpm-lock.yaml' ||
+            entry.name === 'bun.lockb' ||
+            entry.name === 'npm-shrinkwrap.json'
           ) {
             continue;
           }
@@ -844,6 +847,21 @@ export async function runStaticRepositoryScan(
               }
             } catch {
               // Ignore malformed package.json
+            }
+          }
+          if (safeRelPath === 'composer.json') {
+            try {
+              const compParsed = JSON.parse(rawContent) as {
+                require?: Record<string, unknown>;
+                'require-dev'?: Record<string, unknown>;
+              };
+              const reqKeys = Object.keys(compParsed.require ?? {}).filter((k) => k !== 'php' && !k.startsWith('ext-'));
+              const devKeys = Object.keys(compParsed['require-dev'] ?? {});
+              if (reqKeys.length === 0 && devKeys.length === 0 && ('require' in compParsed || 'require-dev' in compParsed)) {
+                verifiedControlsByStack['supply-chain-secrets'].add('Deterministic PHP Composer Lockfile Present');
+              }
+            } catch {
+              // Ignore malformed composer.json
             }
           }
 
@@ -1244,7 +1262,7 @@ function buildRepoScanContext(params: {
 }
 
 const HASH_COMMENT_EXTS = new Set([
-  '.py', '.sh', '.yaml', '.yml', '.tf', '.tfvars', '.gql', '.graphql', '.rules', '.rb',
+  '.py', '.sh', '.yaml', '.yml', '.tf', '.tfvars', '.gql', '.graphql', '.rules', '.rb', '.php', '.phtml', '.inc',
 ]);
 
 /**
@@ -1368,7 +1386,11 @@ function checkLockfileHygiene(
   const hasNodeLock =
     manifests.has('pnpm-lock.yaml') ||
     manifests.has('package-lock.json') ||
-    manifests.has('yarn.lock');
+    manifests.has('yarn.lock') ||
+    manifests.has('bun.lock') ||
+    manifests.has('bun.lockb') ||
+    manifests.has('npm-shrinkwrap.json') ||
+    manifests.has('deno.lock');
 
   if (hasPkgJson && hasNodeLock) {
     supplyChainControls.add('Deterministic Node Lockfile Present');
@@ -1406,6 +1428,38 @@ pnpm install --frozen-lockfile`,
     (manifests.has('pyproject.toml') && (manifests.has('uv.lock') || manifests.has('poetry.lock')))
   ) {
     supplyChainControls.add('Deterministic Language Lockfile Present');
+  }
+
+  const hasComposerJson = manifests.has('composer.json');
+  const hasComposerLock = manifests.has('composer.lock');
+  if (hasComposerJson && hasComposerLock) {
+    supplyChainControls.add('Deterministic PHP Composer Lockfile Present');
+  } else if (
+    hasComposerJson &&
+    !hasComposerLock &&
+    !supplyChainControls.has('Deterministic PHP Composer Lockfile Present') &&
+    !scanTruncated
+  ) {
+    findings.push({
+      id: 'LNG-SEC-003:composer.json:1',
+      ruleId: 'LNG-SEC-003',
+      title: 'PHP Composer ロックファイル未検出（非決定論的サプライチェーン解決）',
+      stack: 'supply-chain-secrets',
+      severity: 'medium',
+      stride: 'Tampering',
+      cwe: 'CWE-353',
+      owaspAsvs: 'V14.2.1 Deterministic Dependency Pinning',
+      filePath: 'composer.json',
+      line: 1,
+      snippetRedacted: 'composer.json without composer.lock',
+      rootCause:
+        'composer.lock が存在しない場合、ビルド毎にセマンティックバージョン範囲内で新規公開パッケージが自動取得され、悪意ある更新の混入を防げません。',
+      defensivePatch: `# 防御パッチ: composer.lock を生成・コミットしてハッシュ検証を強制
+composer update --lock
+composer install --no-dev --no-interaction`,
+      verificationHint: 'composer.lock がリポジトリルートにコミットされていることを確認。',
+      source: 'static-rule',
+    });
   }
 
   for (const relPath of manifests) {
@@ -1619,7 +1673,7 @@ export function buildStackSummaries(scan: StaticScanResult): StackPostureSummary
   });
 }
 
-const CODE_FILE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|dart|py|go|rs|ex|exs|java|kt|swift)$/i;
+const CODE_FILE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|php|phtml|inc|rb|dart|py|go|rs|ex|exs|java|kt|swift)$/i;
 const DOC_OR_CONFIG_EXTS = new Set([
   '.md',
   '.mdx',

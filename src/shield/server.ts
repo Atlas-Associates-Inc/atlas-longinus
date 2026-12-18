@@ -11,6 +11,12 @@ import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } fro
 import { executeDefensiveAudit, executeDefensiveAuditWithGraph, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { buildSarifReport } from './sarif.ts';
 import { resolveSafeTargetDirectory, SafeClientError } from './scanner.ts';
+import {
+  getTechCatalogSummary,
+  SUPPORTED_TECH_CATALOG,
+  TECH_CATALOG_CATEGORIES,
+} from './tech-catalog.ts';
+import { RECOMMENDED_FRONTIER_MODELS, runUpdatePreflight } from './update-preflight.ts';
 import type { AnalysisMode } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +102,29 @@ const EmptyObjectSchema = {
       return { success: false };
     }
     return { success: true };
+  },
+};
+
+const ALLOWED_UPDATE_PLAN_KEYS = new Set(['targetPath', 'live']);
+
+const UpdatePlanRequestSchema = {
+  safeParse(raw: unknown): { success: true; data: { targetPath: string; live: boolean } } | { success: false } {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return { success: false };
+    }
+    const obj = raw as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (!ALLOWED_UPDATE_PLAN_KEYS.has(k)) return { success: false };
+    }
+    const targetPath = obj['targetPath'];
+    if (typeof targetPath !== 'string' || targetPath.length < 1 || targetPath.length > 1024) {
+      return { success: false };
+    }
+    const live = obj['live'] ?? false;
+    if (typeof live !== 'boolean') {
+      return { success: false };
+    }
+    return { success: true, data: { targetPath, live } };
   },
 };
 
@@ -346,7 +375,8 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
       </div>
       <div class="header-badges" id="header-badges" aria-live="polite">
         <span class="pill pill-blue" id="engine-badge">Gemini Structured Threat Modeler</span>
-        <span class="pill pill-emerald">Read-Only &bull; Secret Redacted &bull; 127.0.0.1</span>
+        <span class="pill pill-emerald" id="readonly-pill">Read-Only &bull; Secret Redacted &bull; 127.0.0.1</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="lang-toggle-btn" aria-label="Switch UI Language">EN / 日本語</button>
       </div>
     </div>
   </header>
@@ -364,6 +394,7 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
           <button type="button" class="btn btn-ghost" id="preset-self-btn">Longinus 自己防御監査</button>
           <button type="button" class="btn btn-outline" id="export-md-btn">コンサル設計書出力 (.md)</button>
           <button type="button" class="btn btn-outline" id="export-sarif-btn">SARIF出力 (.sarif)</button>
+          <button type="button" class="btn btn-outline" id="run-update-plan-btn">/update 依存最適解</button>
         </div>
       </div>
 
@@ -510,6 +541,45 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
       </article>
     </section>
 
+    <section class="card isolated-region" id="update-plan-section" aria-labelledby="update-plan-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">/UPDATE &bull; DEPENDENCY CONSTRAINT SOLVER &bull; FRONTIER AI</p>
+          <h2 id="update-plan-heading" class="section-title">/update 依存関係最適化・PHP/JS対応・推奨最高峰AIモデル</h2>
+        </div>
+        <span class="pill pill-blue" id="update-osv-badge">READY (Offline Lockfile Index)</span>
+      </div>
+      <div class="telemetry-strip" id="update-plan-kpis"></div>
+      <div class="pillar-pills" id="update-frameworks-list"></div>
+      <ul class="attack-path-list" id="update-actions-list"></ul>
+    </section>
+
+    <section class="tech-bento-showcase isolated-region" id="tech-catalog-section" aria-labelledby="tech-bento-heading">
+      <div class="tech-bento-copy">
+        <span class="tech-bento-pill" id="tech-bento-pill">SUPPORTED ECOSYSTEMS &middot; INFRA &middot; CODE &middot; PACKAGES</span>
+        <h2 id="tech-bento-heading" class="tech-bento-title">
+          <span id="tech-bento-title1">全技術基盤を、</span><br>
+          <span class="tech-bento-accent" id="tech-bento-title2">1つの盾で。</span>
+        </h2>
+        <p class="tech-bento-desc" id="tech-bento-desc">クラウド、バックエンド、フロントエンド、言語、フレームワーク、ロックファイルを単一カタログ（SSOT）から自動描写。監査対象で検出された技術はシアン枠でハイライトされます。</p>
+        <div class="tech-bento-filters" id="tech-category-filters" role="group" aria-label="技術カテゴリフィルタ"></div>
+        <p class="tech-bento-footnote" id="tech-bento-footnote">SSOT AUTO-SYNCED REGISTRY &middot; ZERO EXTERNAL CDN &middot; OFFICIAL VECTOR MARKS</p>
+      </div>
+      <div class="tech-bento-visual">
+        <div class="tech-bento-grid" id="tech-bento-grid"></div>
+        <div class="tech-bento-stats">
+          <div class="tech-stat-card">
+            <div class="tech-stat-numeral" id="tech-stat-total-val">${SUPPORTED_TECH_CATALOG.length}</div>
+            <div class="tech-stat-label" id="tech-stat-total-lbl">対応インフラ・言語・FW・パッケージ</div>
+          </div>
+          <div class="tech-stat-card">
+            <div class="tech-stat-numeral" id="tech-stat-osv-val">8</div>
+            <div class="tech-stat-label" id="tech-stat-osv-lbl">OSV 依存最適解ロックファイル基盤 (20言語出力)</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="dual-layout">
       <article class="card isolated-region" aria-labelledby="trust-map-heading">
         <div class="section-head">
@@ -569,9 +639,9 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
         </div>
         <div class="filter-bar" role="group" aria-label="技術スタックフィルタ">
           <button type="button" class="chip chip-active" data-stack-filter="all">すべて</button>
-          <button type="button" class="chip" data-stack-filter="ts-web-api">TS / Next / Node</button>
+          <button type="button" class="chip" data-stack-filter="ts-web-api">TS / JS / Vue / Svelte / Next</button>
           <button type="button" class="chip" data-stack-filter="flutter-firebase">Flutter / Firebase</button>
-          <button type="button" class="chip" data-stack-filter="python-go-cloud">Python / Go / Cloud</button>
+          <button type="button" class="chip" data-stack-filter="python-go-cloud">PHP / Python / Go / Cloud</button>
           <button type="button" class="chip" data-stack-filter="supply-chain-secrets">Secrets / CI</button>
           <button type="button" class="btn btn-outline btn-sm" id="copy-prompt-btn">修正プロンプトをコピー</button>
         </div>
@@ -729,6 +799,9 @@ export function createLonginusServer(options?: LonginusServerOptions): http.Serv
           selfPath: PROJECT_ROOT,
           fixturePath: FIXTURE_DIR,
           envApiKeyConfigured: Boolean(process.env['GEMINI_API_KEY']?.trim()),
+          techCatalog: SUPPORTED_TECH_CATALOG,
+          techCatalogCategories: TECH_CATALOG_CATEGORIES,
+          techCatalogSummary: getTechCatalogSummary(),
         });
         return;
       }
@@ -832,6 +905,28 @@ export function createLonginusServer(options?: LonginusServerOptions): http.Serv
         applyHardenedHeaders(res);
         res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
         res.end(unifiedMarkdown);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/update-plan') {
+        const contentType = req.headers['content-type'] ?? '';
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(res, 415, { error: 'Content-Type must be application/json.' });
+          return;
+        }
+        const rawBody = await readJsonBody(req);
+        const parsed = UpdatePlanRequestSchema.safeParse(rawBody);
+        if (!parsed.success) {
+          sendJson(res, 400, { error: 'Update preflight request is malformed.' });
+          return;
+        }
+        const canonicalTarget = await resolveSafeTargetDirectory(parsed.data.targetPath);
+        const preflight = await runUpdatePreflight(canonicalTarget, { live: parsed.data.live });
+        sendJson(res, 200, {
+          preflight,
+          recommendedModels: RECOMMENDED_FRONTIER_MODELS,
+          techCatalogSummary: getTechCatalogSummary(),
+        });
         return;
       }
 

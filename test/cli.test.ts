@@ -15,6 +15,13 @@ import {
   verifyDestructionCertificate,
 } from '../src/airlock/destruction-certificate.ts';
 import { proposeRemediations } from '../src/report/remediation.ts';
+import {
+  buildLonginusSlashSkill,
+  checkCanonicalRepoFreshness,
+  computeUpdateDelta,
+  runUpdatePreflight,
+  type UpdatePreflightReport,
+} from '../src/shield/update-preflight.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vulnerable = join(root, 'fixtures/vulnerable-enterprise');
@@ -651,5 +658,122 @@ test('Zero-Disk RAM-only attestation performs 0 temp writes and verifyDestructio
     if (prevTmpdir === undefined) delete process.env['TMPDIR'];
     else process.env['TMPDIR'] = prevTmpdir;
     rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('v0.10.0 update engine, SemVer constraint solver, Before/After delta, evergreen self-check, and 4-client /longinus skill', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-longinus-update-'));
+  try {
+    writeFileSync(
+      join(work, 'package.json'),
+      JSON.stringify({ name: 'demo', engines: { node: '>=22.18.0' }, dependencies: { lodash: '^4.17.20', next: '^15.1.0' } }),
+    );
+    writeFileSync(
+      join(work, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'demo' },
+          'node_modules/lodash': { version: '4.17.20' },
+          'node_modules/next': { version: '15.1.0' },
+        },
+      }),
+    );
+    writeFileSync(
+      join(work, 'composer.json'),
+      JSON.stringify({ require: { php: '^8.4', 'laravel/framework': '^11.0.0' } }),
+    );
+    writeFileSync(
+      join(work, 'composer.lock'),
+      JSON.stringify({
+        packages: [{ name: 'laravel/framework', version: 'v11.10.0' }],
+        'packages-dev': [],
+      }),
+    );
+    writeFileSync(join(work, '.DS_Store'), 'junk');
+    writeFileSync(join(work, '.env'), 'KEEP_SAFE=1\n');
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          results: [
+            { vulns: [{ id: 'GHSA-lodash-1', affected: [{ package: { ecosystem: 'npm' }, ranges: [{ events: [{ fixed: '4.17.21' }] }] }] }] },
+            { vulns: [{ id: 'GHSA-next-2', affected: [{ package: { ecosystem: 'npm' }, ranges: [{ events: [{ fixed: '16.0.1' }] }] }] }] },
+            { vulns: [{ id: 'GHSA-laravel-3', affected: [{ package: { ecosystem: 'Packagist' }, ranges: [{ events: [{ fixed: '11.31.0' }] }] }] }] },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+
+    const report = await runUpdatePreflight(work, { live: true, deps: { fetchFn: mockFetch } });
+    assert.equal(report.detectedStacks['node-ts']?.length, 2);
+    assert.equal(report.detectedStacks['php-composer']?.length, 2);
+    assert.ok(report.detectedFrameworks.includes('Laravel'));
+    assert.ok(report.detectedFrameworks.includes('Next.js'));
+    assert.equal(report.osvAudit.scannedPackages, 3);
+    assert.equal(report.osvAudit.vulnerablePackageCount, 3);
+
+    const lodashAct = report.optimalActions.find((a) => a.package === 'lodash');
+    const nextAct = report.optimalActions.find((a) => a.package === 'next');
+    const laravelAct = report.optimalActions.find((a) => a.package === 'laravel/framework');
+    assert.equal(lodashAct?.tier, 'tier1-safe');
+    assert.equal(nextAct?.tier, 'tier2-major');
+    assert.equal(laravelAct?.tier, 'tier1-safe');
+    assert.equal(report.cleanup.safeAutoDelete.length, 1);
+    assert.ok(report.cleanup.protectedSamples.includes('.env'));
+    assert.equal(readFileSync(join(work, '.env'), 'utf8'), 'KEEP_SAFE=1\n');
+
+    // Verify CLI update --format json and --baseline delta
+    const baselinePath = join(tmpdir(), `atlas-baseline-${process.pid}.json`);
+    writeFileSync(baselinePath, JSON.stringify(report));
+    try {
+      const cliOut = cli(['update', work, '--format', 'json', '--baseline', baselinePath]);
+      assert.equal(cliOut.status, 0, cliOut.stderr);
+      const parsed = JSON.parse(cliOut.stdout) as UpdatePreflightReport & { delta: { osvVulnerableBefore: number; osvVulnerableAfter: number } };
+      assert.equal(parsed.delta.osvVulnerableBefore, 3);
+      assert.equal(parsed.delta.osvVulnerableAfter, 0);
+      assert.equal(computeUpdateDelta(report, report).reclaimableBytesFreed, 0);
+    } finally {
+      rmSync(baselinePath, { force: true });
+    }
+
+    // Verify 4-client /longinus skill & evergreen offline fallback
+    for (const client of ['agy', 'claude', 'gemini', 'cursor'] as const) {
+      const res = cli(['skill', '--client', client]);
+      assert.equal(res.status, 0, client);
+      assert.match(res.stdout, /self-check/);
+      assert.match(res.stdout, /Orchestrator \(Carbon\)/);
+      assert.equal(buildLonginusSlashSkill(client).client, client);
+      const mcp = cli(['mcp-config', '--client', client]);
+      assert.equal(mcp.status, 0, client);
+    }
+    const offlineFresh = checkCanonicalRepoFreshness(root, {
+      deps: {
+        execFileFn: (_cmd, args) => {
+          if (args.includes('ls-remote')) throw new Error('network disabled');
+          return '0'.repeat(40);
+        },
+      },
+    });
+    assert.equal(offlineFresh.status, 'offline-fallback');
+
+    // Verify bin/longinus.mjs supports --help and --with-update parity (README Directive contract)
+    const longinusHelp = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--help'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    assert.equal(longinusHelp.status, 0, longinusHelp.stderr);
+    assert.match(longinusHelp.stdout, /--with-update/);
+
+    const longinusWithUpdate = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), hardened, '--blueprint', '--emit-patch', '--with-update', '--lang', 'ja'],
+      { cwd: root, encoding: 'utf8', timeout: 15_000 },
+    );
+    assert.equal(longinusWithUpdate.status, 0, longinusWithUpdate.stderr);
+    assert.match(longinusWithUpdate.stdout, /\/update 依存・フレームワーク最適化サマリ/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });

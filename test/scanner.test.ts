@@ -26,6 +26,11 @@ import {
   runStaticRepositoryScan,
 } from '../src/shield/scanner.ts';
 import { startLonginusServer } from '../src/shield/server.ts';
+import {
+  getTechCatalogSummary,
+  SUPPORTED_TECH_CATALOG,
+  TECH_CATALOG_CATEGORIES,
+} from '../src/shield/tech-catalog.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -1806,5 +1811,175 @@ export async function handler(req: any, db: any, res: any) {
     } finally {
       await fs.rm(tmpPortfolio, { recursive: true, force: true });
     }
+  });
+
+  it('v0.10.0 PHP & Full JS Frameworks: detects LNG-PHP-001..004, Vue/Svelte/Astro/Angular/Bun sinks, Composer lock hygiene, and enforces CSRF on /api/update-plan', async () => {
+    const tmpPoly = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-php-js-'));
+    try {
+      await fs.mkdir(path.join(tmpPoly, 'vendor', 'lib'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpPoly, 'composer.json'),
+        JSON.stringify({ name: 'acme/php-app', require: { php: '^8.4', 'laravel/framework': '^11.0' } }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpPoly, 'index.php'),
+        [
+          '<?php',
+          `define('DB_PASSWORD', '${['synthetic', '_wp_', 'secret_987'].join('')}');`,
+          '$cmd = $_GET["cmd"];',
+          'echo shell_exec($cmd);',
+          'unserialize($_POST["payload"]);',
+          '$wpdb->query("SELECT * FROM wp_users WHERE id = " . $_GET["id"]);',
+          'DB::select("SELECT * FROM orders WHERE code = $code");',
+          'echo $_GET["xss"];',
+          'include($_GET["page"]);',
+          'curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(path.join(tmpPoly, 'page.blade.php'), '<div>{!! $userHtml !!}</div>\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'view.twig'), '<div>{{ bio|raw }}</div>\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'vendor', 'lib', 'ignored.php'), '<?php eval($_GET["x"]);\n', 'utf8');
+
+      await fs.writeFile(path.join(tmpPoly, 'package.json'), JSON.stringify({ name: 'multi-js', dependencies: { nuxt: '^3.14.0' } }), 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'bun.lock'), '# bun lock\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'Comp.vue'), '<template><div v-html="rawBody"></div></template>\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'Widget.svelte'), '{@html userMarkup}\n{@html DOMPurify.sanitize(cleanMarkup)}\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'Card.astro'), '<div set:html={rawHtml} />\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'ng.ts'), 'const x = this.sanitizer.bypassSecurityTrustHtml(userInput);\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'bun-runner.ts'), 'Bun.spawn(["sh", "-c", `ls ${req.query.dir}`]);\n', 'utf8');
+      await fs.writeFile(path.join(tmpPoly, 'nuxt.config.ts'), `export default { runtimeConfig: { public: { NUXT_PUBLIC_API_SECRET: '${['nuxt', '_sec_', 'xyz'].join('')}' } } };\n`, 'utf8');
+
+      const scan = await runStaticRepositoryScan(tmpPoly);
+      const ruleIds = new Set(scan.findings.map((f) => f.ruleId));
+      for (const expected of [
+        'LNG-PHP-001',
+        'LNG-PHP-002',
+        'LNG-PHP-003',
+        'LNG-PHP-004',
+        'LNG-TS-001',
+        'LNG-TS-002',
+        'LNG-TS-004',
+        'LNG-SEC-001',
+        'LNG-SEC-003',
+      ]) {
+        assert.ok(ruleIds.has(expected), `Expected ${expected} in findings, got: ${[...ruleIds].join(', ')}`);
+      }
+      assert.equal(scan.findings.some((f) => f.filePath.includes('vendor/')), false, 'Must skip PHP vendor/ directory');
+      assert.equal(scan.findings.some((f) => f.ruleId === 'LNG-SEC-003' && f.filePath === 'package.json'), false, 'bun.lock satisfies JS lockfile check');
+      assert.ok(scan.findings.some((f) => f.ruleId === 'LNG-SEC-003' && f.filePath === 'composer.json'), 'Missing composer.lock must emit LNG-SEC-003');
+      const svelteFindings = scan.findings.filter((f) => f.filePath === 'Widget.svelte' && f.ruleId === 'LNG-TS-001');
+      assert.ok(svelteFindings.some((f) => f.severity === 'high'));
+      assert.ok(svelteFindings.some((f) => f.severity === 'low'));
+
+      const { server, url } = await startLonginusServer(0, { portfolioRoot: tmpPoly });
+      try {
+        const pageRes = await fetch(`${url}/`);
+        const html = await pageRes.text();
+        const csrfToken = html.match(/name="longinus-csrf" content="([0-9a-f]+)"/)?.[1] ?? '';
+        assert.ok(csrfToken.length >= 32);
+
+        const crossRes = await fetch(`${url}/api/update-plan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site', Origin: url, 'X-Longinus-Csrf': csrfToken },
+          body: JSON.stringify({ targetPath: tmpPoly }),
+        });
+        assert.equal(crossRes.status, 403);
+
+        const okRes = await fetch(`${url}/api/update-plan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin', Origin: url, 'X-Longinus-Csrf': csrfToken },
+          body: JSON.stringify({ targetPath: tmpPoly, live: false }),
+        });
+        assert.equal(okRes.status, 200);
+        const body = (await okRes.json()) as {
+          preflight: { detectedFrameworks: string[]; detectedStacks: Record<string, string[]> };
+          recommendedModels: Array<{ modelId: string }>;
+        };
+        assert.ok(body.preflight.detectedFrameworks.includes('Laravel'));
+        assert.ok(body.preflight.detectedFrameworks.includes('Nuxt'));
+        assert.ok(body.recommendedModels.some((m) => m.modelId === 'gemini-pro-orchestrator'));
+
+        const presetsRes = await fetch(`${url}/api/presets`, {
+          headers: { 'Sec-Fetch-Site': 'same-origin', 'X-Longinus-Csrf': csrfToken },
+        });
+        assert.equal(presetsRes.status, 200);
+        const presetsBody = (await presetsRes.json()) as {
+          techCatalog: typeof SUPPORTED_TECH_CATALOG;
+          techCatalogSummary: ReturnType<typeof getTechCatalogSummary>;
+        };
+        assert.equal(presetsBody.techCatalog.length, SUPPORTED_TECH_CATALOG.length);
+        assert.equal(presetsBody.techCatalogSummary.totalTechnologies, SUPPORTED_TECH_CATALOG.length);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    } finally {
+      await fs.rm(tmpPoly, { recursive: true, force: true });
+    }
+  });
+
+  it('maintains SSOT SUPPORTED_TECH_CATALOG integrity across all 6 categories, ecosystems, stacks, and frameworks', async () => {
+    assert.ok(SUPPORTED_TECH_CATALOG.length >= 45, 'Expected >= 45 registered technologies');
+    const seenIds = new Set<string>();
+    const allMatchTokens = new Set<string>();
+    for (const cat of TECH_CATALOG_CATEGORIES) {
+      assert.ok(
+        SUPPORTED_TECH_CATALOG.some((item) => item.category === cat.id),
+        `Category ${cat.id} must have entries`,
+      );
+    }
+    for (const item of SUPPORTED_TECH_CATALOG) {
+      assert.equal(seenIds.has(item.id), false, `Duplicate catalog id: ${item.id}`);
+      seenIds.add(item.id);
+      assert.match(item.brandHex, /^#[0-9A-Fa-f]{6}$/);
+      assert.equal(item.svgViewBox, '0 0 24 24');
+      assert.ok(item.svgPaths.length >= 1, `Missing SVG paths for ${item.id}`);
+      await fs.access(path.join(PROJECT_ROOT, item.evidenceSource));
+      for (const tok of item.matchTokens) {
+        allMatchTokens.add(tok.toLowerCase());
+      }
+    }
+    for (const requiredToken of [
+      'npm',
+      'packagist',
+      'crates.io',
+      'pub',
+      'pypi',
+      'hex',
+      'go',
+      'rubygems',
+      'node-ts',
+      'php-composer',
+      'flutter-dart',
+      'python',
+      'rust',
+      'elixir',
+      'ruby',
+      'swift',
+      'terraform',
+      'firebase',
+      'laravel',
+      'wordpress',
+      'symfony',
+      'react',
+      'next.js',
+      'vue',
+      'nuxt',
+      'svelte',
+      'astro',
+      'angular',
+      'bun',
+      'deno',
+      'drizzle orm',
+      'flutter',
+      'fastapi',
+      'django',
+      'nestjs',
+    ]) {
+      assert.ok(allMatchTokens.has(requiredToken), `Missing matchToken coverage for: ${requiredToken}`);
+    }
+    const summary = getTechCatalogSummary();
+    assert.equal(summary.totalTechnologies, SUPPORTED_TECH_CATALOG.length);
   });
 });

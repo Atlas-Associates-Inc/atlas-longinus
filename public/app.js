@@ -39,6 +39,26 @@
   const craftArchetypeBadge = /** @type {HTMLElement | null} */ (document.getElementById('craft-archetype-badge'));
   const craftSummaryText = /** @type {HTMLElement | null} */ (document.getElementById('craft-summary-text'));
   const craftMeters = /** @type {HTMLElement | null} */ (document.getElementById('craft-meters'));
+  const langToggleBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('lang-toggle-btn'));
+  const runUpdatePlanBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('run-update-plan-btn'));
+  const updateOsvBadge = /** @type {HTMLElement | null} */ (document.getElementById('update-osv-badge'));
+  const updatePlanKpis = /** @type {HTMLElement | null} */ (document.getElementById('update-plan-kpis'));
+  const updateFrameworksList = /** @type {HTMLElement | null} */ (document.getElementById('update-frameworks-list'));
+  const updateActionsList = /** @type {HTMLElement | null} */ (document.getElementById('update-actions-list'));
+  const updatePlanHeading = /** @type {HTMLElement | null} */ (document.getElementById('update-plan-heading'));
+  const techCategoryFilters = /** @type {HTMLElement | null} */ (document.getElementById('tech-category-filters'));
+  const techBentoGrid = /** @type {HTMLElement | null} */ (document.getElementById('tech-bento-grid'));
+  const techStatTotalVal = /** @type {HTMLElement | null} */ (document.getElementById('tech-stat-total-val'));
+  const techStatTotalLbl = /** @type {HTMLElement | null} */ (document.getElementById('tech-stat-total-lbl'));
+  const techStatOsvVal = /** @type {HTMLElement | null} */ (document.getElementById('tech-stat-osv-val'));
+  const techStatOsvLbl = /** @type {HTMLElement | null} */ (document.getElementById('tech-stat-osv-lbl'));
+  let techCatalog = [];
+  let techCategories = [];
+  let techSummary = null;
+  let activeTechCategory = 'all';
+  /** @type {Set<string>} */
+  let detectedTechTokens = new Set();
+  let uiLang = typeof navigator !== 'undefined' && navigator.language && !navigator.language.toLowerCase().startsWith('ja') ? 'en' : 'ja';
 
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('patch-dialog'));
   const dialogMetaKicker = /** @type {HTMLElement} */ (document.getElementById('dialog-meta-kicker'));
@@ -94,11 +114,11 @@
   function formatStackLabel(stack) {
     switch (stack) {
       case 'ts-web-api':
-        return 'TS / Next / Node';
+        return 'TS / JS / Vue / Svelte / Next';
       case 'flutter-firebase':
         return 'Flutter / Firebase';
       case 'python-go-cloud':
-        return 'Python / Go / Cloud';
+        return 'PHP / Python / Go / Cloud';
       default:
         return 'Secrets & Supply Chain';
     }
@@ -730,6 +750,7 @@
       }
       latestExcludeFixtures = Boolean(reqData.excludeFixtures);
       renderReport(json);
+      void runUpdatePlanRequest(reqData.targetPath, false);
     } catch (err) {
       setStatus(`通信エラー: ${err instanceof Error ? err.message : String(err)}`, true);
     }
@@ -1007,14 +1028,254 @@
     });
   }
 
+  /**
+   * Trusted-Types-safe EN / JA Web UI label switcher (textContent only, zero innerHTML).
+   * @param {'ja' | 'en'} nextLang
+   */
+  function applyUiLanguage(nextLang) {
+    uiLang = nextLang;
+    document.documentElement.lang = nextLang;
+    const isJa = nextLang === 'ja';
+    const textMap = {
+      'scan-form-heading': isJa ? '監査対象リポジトリ & 推論モード指定' : 'Target Repository & Reasoning Engine',
+      'preset-portfolio-btn': isJa ? '全プロダクト一括監査' : 'Fleet Portfolio Scan',
+      'preset-fixture-btn': isJa ? '4スタック脆弱サンプル検証' : '4-Stack Sample Fixture',
+      'preset-self-btn': isJa ? 'Longinus 自己防御監査' : 'Longinus Self-Audit',
+      'export-md-btn': isJa ? 'コンサル設計書出力 (.md)' : 'Export Blueprint (.md)',
+      'export-sarif-btn': isJa ? 'SARIF出力 (.sarif)' : 'Export SARIF (.sarif)',
+      'run-update-plan-btn': isJa ? '/update 依存最適解' : '/update Optimal Plan',
+      'run-audit-btn': isJa ? '予防脅威シミュレーション実行' : 'Run Security Simulation',
+      'consulting-posture-heading': isJa ? 'クラウド成熟度・クロス境界攻撃経路・コンサル代替試算' : 'L0 Cloud Maturity, Attack Paths & WBS Consulting ROI',
+      'craft-posture-heading': isJa ? '直交スキル・設計純度診断 (LNG-CRAFT)' : 'Orthogonal Craft & Testability (LNG-CRAFT)',
+      'trust-map-heading': isJa ? '攻撃表面 & 信頼境界マップ' : 'Attack Surface & Trust Boundary Map',
+      'roadmap-heading': isJa ? '予防ハードニング優先ロードマップ' : 'Prioritized Remediation Roadmap',
+      'update-plan-heading': isJa
+        ? '/update 依存関係最適化・PHP/JS対応・推奨最高峰AIモデル'
+        : '/update Dependency Solver, PHP/JS Coverage & Frontier AI Models',
+      'destruction-cert-heading': isJa
+        ? '米国国防総省規格 DoD 5220.22-M 3パス消去 & ECDSA P-256 暗号署名入りデータ破棄証明書'
+        : 'DoD 5220.22-M 3-Pass Wipe & ECDSA P-256 Signed Certificate of Data Destruction',
+      'copy-prompt-btn': isJa ? '修正プロンプトをコピー' : 'Copy Remediation Prompt',
+      'tech-bento-title1': isJa ? '全技術基盤を、' : 'Every Stack,',
+      'tech-bento-title2': isJa ? '1つの盾で。' : 'One Sovereign Shield.',
+      'tech-bento-desc': isJa
+        ? 'クラウド、バックエンド、フロントエンド、言語、フレームワーク、ロックファイルを単一カタログ（SSOT）から自動描写。監査対象で検出された技術はシアン枠でハイライトされます。'
+        : 'Infra, backend, frontend, languages, frameworks, and lockfiles rendered dynamically from one SSOT catalog. Stacks detected in the active workspace glow cyan.',
+      'tech-stat-total-lbl': isJa
+        ? '対応インフラ・言語・FW・パッケージ'
+        : 'Supported Clouds, Languages, FWs & Packages',
+      'tech-stat-osv-lbl': isJa
+        ? 'OSV 依存最適解ロックファイル基盤 (20言語出力)'
+        : 'OSV Lockfile Solver Ecosystems (20 Locales)',
+    };
+    for (const [id, label] of Object.entries(textMap)) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = label;
+    }
+    if (langToggleBtn) {
+      langToggleBtn.textContent = isJa ? 'EN / 日本語 (現在: JA)' : 'EN / 日本語 (Active: EN)';
+    }
+    renderTechCatalog();
+  }
+
+  /**
+   * Builds a local SVG node via createElementNS (zero innerHTML / zero external requests).
+   * @param {any} item
+   */
+  function buildBrandSvg(item) {
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', item.svgViewBox || '0 0 24 24');
+    svg.setAttribute('class', 'tech-tile-icon');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of item.svgPaths || []) {
+      const pathNode = document.createElementNS(svgNs, 'path');
+      pathNode.setAttribute('d', d);
+      pathNode.setAttribute('fill', item.brandHex || '#64d2ff');
+      svg.appendChild(pathNode);
+    }
+    return svg;
+  }
+
+  function renderTechCatalog() {
+    if (!techBentoGrid || !techCategoryFilters) return;
+    const isJa = uiLang === 'ja';
+    clearChildren(techCategoryFilters);
+
+    const filterChoices = [
+      { id: 'all', label: isJa ? `すべて (${techCatalog.length})` : `All (${techCatalog.length})` },
+      ...techCategories.map((cat) => {
+        const count = techCatalog.filter((it) => it.category === cat.id).length;
+        return {
+          id: cat.id,
+          label: `${isJa ? cat.labelJa : cat.labelEn} (${count})`,
+        };
+      }),
+    ];
+    for (const choice of filterChoices) {
+      const btn = el(
+        'button',
+        choice.id === activeTechCategory ? 'tech-filter-pill tech-filter-active' : 'tech-filter-pill',
+        choice.label,
+      );
+      btn.setAttribute('type', 'button');
+      btn.addEventListener('click', () => {
+        activeTechCategory = choice.id;
+        renderTechCatalog();
+      });
+      techCategoryFilters.appendChild(btn);
+    }
+
+    clearChildren(techBentoGrid);
+    const visibleItems =
+      activeTechCategory === 'all'
+        ? techCatalog
+        : techCatalog.filter((item) => item.category === activeTechCategory);
+
+    for (const item of visibleItems) {
+      const isDetected =
+        Array.isArray(item.matchTokens) &&
+        item.matchTokens.some((tok) => detectedTechTokens.has(String(tok).toLowerCase()));
+      const tile = el('div', isDetected ? 'tech-tile tech-tile-featured' : 'tech-tile');
+      tile.setAttribute('title', `${item.name} — ${isJa ? item.subtitleJa : item.subtitleEn} (${item.evidenceSource})`);
+      tile.appendChild(buildBrandSvg(item));
+      tile.appendChild(el('div', 'tech-tile-name', item.name));
+      tile.appendChild(el('div', 'tech-tile-sub', isJa ? item.subtitleJa : item.subtitleEn));
+      techBentoGrid.appendChild(tile);
+    }
+
+    if (techStatTotalVal && techSummary) {
+      techStatTotalVal.textContent = String(techSummary.totalTechnologies ?? techCatalog.length);
+    } else if (techStatTotalVal) {
+      techStatTotalVal.textContent = String(techCatalog.length);
+    }
+    if (techStatOsvVal && techSummary) {
+      techStatOsvVal.textContent = String(techSummary.osvEcosystemCount ?? 8);
+    }
+  }
+
+  /**
+   * @param {any} payload
+   */
+  function renderUpdatePlan(payload) {
+    if (!updateOsvBadge || !updatePlanKpis || !updateFrameworksList || !updateActionsList) return;
+    const preflight = payload?.preflight;
+    clearChildren(updatePlanKpis);
+    clearChildren(updateFrameworksList);
+    clearChildren(updateActionsList);
+    if (!preflight) return;
+
+    const isJa = uiLang === 'ja';
+    const stackKeys = Object.keys(preflight.detectedStacks || {});
+    const tokens = new Set();
+    for (const key of stackKeys) tokens.add(String(key).toLowerCase());
+    for (const fw of preflight.detectedFrameworks || []) tokens.add(String(fw).toLowerCase());
+    for (const eco of Object.keys(preflight.osvAudit?.byEcosystem || {})) tokens.add(String(eco).toLowerCase());
+    if (preflight.git) {
+      if ((preflight.githubActions?.workflowFiles ?? 0) > 0) tokens.add('github-actions');
+      if ((preflight.mcpPins?.length ?? 0) > 0) tokens.add('mcp');
+    }
+    detectedTechTokens = tokens;
+    if (payload.techCatalogSummary) {
+      techSummary = payload.techCatalogSummary;
+    }
+    renderTechCatalog();
+    updateOsvBadge.textContent = `OSV: ${preflight.osvAudit.status} • ${preflight.osvAudit.scannedPackages} pkgs`;
+    updateOsvBadge.className = preflight.osvAudit.vulnerablePackageCount > 0 ? 'pill pill-crimson' : 'pill pill-emerald';
+
+    const kpis = [
+      isJa ? `検出スタック: ${stackKeys.length}` : `Stacks: ${stackKeys.length}`,
+      isJa ? `Tier A 安全削除候補: ${preflight.cleanup.safeAutoDelete.length} 件` : `Tier A Temp Junk: ${preflight.cleanup.safeAutoDelete.length}`,
+      isJa ? `Tier B キャッシュ: ${preflight.cleanup.reclaimableCaches.length} 件` : `Tier B Caches: ${preflight.cleanup.reclaimableCaches.length}`,
+      isJa
+        ? `Actions 未固定: ${preflight.githubActions.unpinnedReferences.length} 件`
+        : `Unpinned Actions: ${preflight.githubActions.unpinnedReferences.length}`,
+    ];
+    for (const item of kpis) {
+      updatePlanKpis.appendChild(el('span', 'telemetry-item', item));
+    }
+
+    for (const fw of preflight.detectedFrameworks || []) {
+      updateFrameworksList.appendChild(el('span', 'pill pill-blue', String(fw)));
+    }
+    for (const m of payload.recommendedModels || []) {
+      updateFrameworksList.appendChild(el('span', 'pill pill-emerald', `${m.displayName} (${m.modelId})`));
+    }
+
+    if (Array.isArray(preflight.optimalActions) && preflight.optimalActions.length > 0) {
+      for (const act of preflight.optimalActions) {
+        updateActionsList.appendChild(
+          el(
+            'li',
+            act.tier === 'tier1-safe' ? 'attack-path-item' : 'attack-path-item exposed',
+            `[${act.tier}] ${act.ecosystem}:${act.package} ${act.currentVersion} -> ${act.recommendedTargetVersion ?? 'mitigate'} — ${act.reason}`,
+          ),
+        );
+      }
+    } else {
+      updateActionsList.appendChild(
+        el(
+          'li',
+          'attack-path-item',
+          isJa
+            ? '✓ 検出されたロックファイルと依存制約に非破壊の競合・未解決脆弱性はありません。推奨最高峰 AI モデル編成を表示しています。'
+            : '✓ Dependency constraints and indexed lockfiles are clean. Displaying Frontier AI Model recommendations for /longinus runs.',
+        ),
+      );
+    }
+  }
+
+  /**
+   * @param {string} targetPath
+   * @param {boolean} live
+   */
+  async function runUpdatePlanRequest(targetPath, live) {
+    try {
+      const res = await fetch('/api/update-plan', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Longinus-Csrf': csrfToken,
+        },
+        body: JSON.stringify({ targetPath, live }),
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      renderUpdatePlan(json);
+    } catch {
+      // Non-fatal offline fallback
+    }
+  }
+
+  if (langToggleBtn) {
+    langToggleBtn.addEventListener('click', () => {
+      applyUiLanguage(uiLang === 'ja' ? 'en' : 'ja');
+    });
+  }
+
+  if (runUpdatePlanBtn) {
+    runUpdatePlanBtn.addEventListener('click', async () => {
+      const p = targetInput.value.trim();
+      if (!p) return;
+      setStatus(uiLang === 'ja' ? '/update OSV・依存制約ソルバーを実行中...' : 'Running /update OSV & SemVer constraint solver...', false);
+      await runUpdatePlanRequest(p, true);
+      setStatus(uiLang === 'ja' ? '/update 依存最適解を更新しました。' : '/update optimal plan updated.', false);
+    });
+  }
+
   // Initial bootstrap: load presets & run initial polyglot sample simulation
   async function bootstrap() {
+    applyUiLanguage(uiLang);
     try {
       const res = await fetch('/api/presets', {
         headers: { 'X-Longinus-Csrf': csrfToken },
       });
       if (res.ok) {
         presets = await res.json();
+        if (Array.isArray(presets.techCatalog)) techCatalog = presets.techCatalog;
+        if (Array.isArray(presets.techCatalogCategories)) techCategories = presets.techCatalogCategories;
+        if (presets.techCatalogSummary) techSummary = presets.techCatalogSummary;
+        renderTechCatalog();
         targetInput.value = presets.fixturePath || presets.selfPath;
         if (!presets.envApiKeyConfigured) {
           modeSelect.value = 'deterministic';
@@ -1024,6 +1285,7 @@
             targetPath: targetInput.value,
             mode: modeSelect.value,
           });
+          await runUpdatePlanRequest(targetInput.value, false);
         }
       }
     } catch {

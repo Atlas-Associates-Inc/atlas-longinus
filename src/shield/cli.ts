@@ -14,6 +14,7 @@ import {
 } from './sarif.ts';
 import { startLonginusServer } from './server.ts';
 import type { AnalysisMode, AuditReport, SeverityLevel } from './types.ts';
+import { runUpdatePreflight } from './update-preflight.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RAW_PROJECT_ROOT = path.resolve(
@@ -27,12 +28,13 @@ const VALID_AUDIENCES = new Set<ConsultingAudience>(['enterprise', 'municipal', 
 const VALID_LANGUAGES = new Set<string>(SUPPORTED_LANGUAGES);
 
 interface ParsedCliOptions {
-  command: 'server' | 'portfolio' | 'audit';
+  command: 'server' | 'portfolio' | 'audit' | 'help';
   targetPath?: string;
   emitSarif: boolean;
   emitBlueprint: boolean;
   emitPatch: boolean;
   emitPrompt: boolean;
+  withUpdate: boolean;
   lang: ReportLanguage;
   audience: ConsultingAudience;
   mode: AnalysisMode;
@@ -71,18 +73,22 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
       emitBlueprint: false,
       emitPatch: false,
       emitPrompt: false,
+      withUpdate: false,
       lang: 'en',
       audience: 'enterprise',
       mode: 'gemini-3.8-flash',
     };
   }
 
+  let forceServer = false;
+  let wantsHelp = false;
   let hasPortfolio = false;
   let hasAudit = false;
   let emitSarif = false;
   let emitBlueprint = false;
   let emitPatch = false;
   let emitPrompt = false;
+  let withUpdate = false;
   let lang: ReportLanguage = 'en';
   let audience: ConsultingAudience = 'enterprise';
   let explicitMode: AnalysisMode | undefined;
@@ -91,6 +97,14 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
+    if (arg === '--help' || arg === '-h') {
+      wantsHelp = true;
+      continue;
+    }
+    if ((arg === 'ui' || arg === '--ui' || arg === 'server') && positionals.length === 0 && !hasAudit && !hasPortfolio) {
+      forceServer = true;
+      continue;
+    }
     if (arg === 'audit' && positionals.length === 0 && !hasAudit) {
       hasAudit = true;
       continue;
@@ -127,6 +141,10 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
     }
     if (arg === '--emit-patch') {
       emitPatch = true;
+      continue;
+    }
+    if (arg === '--with-update') {
+      withUpdate = true;
       continue;
     }
     if (arg === '--emit-prompt' || arg === '--prompt' || arg === '--format=prompt') {
@@ -202,12 +220,43 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
     positionals.push(arg);
   }
 
+  if (wantsHelp) {
+    return {
+      command: 'help',
+      emitSarif: false,
+      emitBlueprint: false,
+      emitPatch: false,
+      emitPrompt: false,
+      withUpdate: false,
+      lang,
+      audience,
+      mode: explicitMode ?? 'deterministic',
+    };
+  }
+
   if (positionals.length > 1) {
     throw new Error('At most one target directory path may be specified.');
   }
 
   if (hasPortfolio && (hasAudit || emitSarif || emitBlueprint || emitPrompt)) {
     throw new Error('--portfolio cannot be combined with --audit, --sarif, --blueprint, or --emit-prompt.');
+  }
+
+  if (forceServer) {
+    if (hasPortfolio || hasAudit || emitSarif || emitBlueprint || emitPrompt || withUpdate || positionals.length > 0) {
+      throw new Error('ui/server mode cannot be combined with --audit, --portfolio, --sarif, --blueprint, or --with-update.');
+    }
+    return {
+      command: 'server',
+      emitSarif: false,
+      emitBlueprint: false,
+      emitPatch: false,
+      emitPrompt: false,
+      withUpdate: false,
+      lang,
+      audience,
+      mode: explicitMode ?? 'gemini-3.8-flash',
+    };
   }
 
   if (hasPortfolio) {
@@ -218,6 +267,7 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
       emitBlueprint: false,
       emitPatch: false,
       emitPrompt: false,
+      withUpdate: false,
       lang,
       audience,
       mode: 'deterministic',
@@ -225,7 +275,7 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
     };
   }
 
-  if (hasAudit || emitSarif || emitBlueprint || emitPrompt || positionals.length === 1 || explicitMode !== undefined) {
+  if (hasAudit || emitSarif || emitBlueprint || emitPrompt || withUpdate || positionals.length === 1 || explicitMode !== undefined) {
     return {
       command: 'audit',
       ...(positionals[0] !== undefined ? { targetPath: positionals[0] } : {}),
@@ -233,6 +283,7 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
       emitBlueprint,
       emitPatch,
       emitPrompt,
+      withUpdate,
       lang,
       audience,
       mode: explicitMode ?? (emitBlueprint || emitPrompt ? 'deterministic' : 'gemini-3.8-flash'),
@@ -266,6 +317,21 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
   try {
     const parsed = parseCliArgs(args);
 
+    if (parsed.command === 'help') {
+      const helpLines = [
+        'LONGINUS (bin/longinus.mjs) — Defensive Shield & Consulting Blueprint CLI',
+        '',
+        'Usage:',
+        '  longinus [ui | server]                         Launch 127.0.0.1:4310 local Web UI',
+        '  longinus <dir> --blueprint [--emit-patch] [--with-update] [--lang <20-locales>] [--audience enterprise|municipal|sme]',
+        '  longinus --audit <dir> [--deterministic] [--fail-on critical|high|medium|low]',
+        '  longinus --sarif <dir> | --emit-prompt <dir> | --portfolio [rootDir]',
+        '  longinus --help',
+      ];
+      out(`${helpLines.join('\n')}\n`);
+      return 0;
+    }
+
     if (parsed.command === 'portfolio') {
       const portfolioRoot = parsed.targetPath ?? path.dirname(PROJECT_ROOT);
       const portfolio = await scanPortfolioDirectory({
@@ -298,8 +364,10 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
             canonicalTarget === PROJECT_ROOT ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
           );
         const remediations = parsed.emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
+        const updateReport = parsed.withUpdate ? await runUpdatePreflight(canonicalTarget, { live: false }) : undefined;
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, parsed.lang, parsed.audience, {
           shieldReport: report,
+          ...(updateReport ? { updateReport } : {}),
         });
         out(formatUnifiedBlueprint(blueprintMarkdown, report, parsed.lang));
       } else if (parsed.emitSarif) {

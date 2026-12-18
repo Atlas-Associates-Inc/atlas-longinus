@@ -11,6 +11,14 @@ import { formatBlueprint, formatTable, meetsThreshold } from './report/formatter
 import { proposeRemediations } from './report/remediation.ts';
 import { toSarif } from './report/sarif.ts';
 import { executeDefensiveAudit } from './shield/geminiAnalyzer.ts';
+import {
+  buildLonginusSlashSkill,
+  checkCanonicalRepoFreshness,
+  computeUpdateDelta,
+  formatUpdateReportTable,
+  runUpdatePreflight,
+  type UpdatePreflightReport,
+} from './shield/update-preflight.ts';
 import { SUPPORTED_LANGUAGES } from './types.ts';
 import type { AirlockProfileId, ConsultingAudience, McpConfigClient, ProverMode, ReportLanguage, Severity } from './types.ts';
 
@@ -28,16 +36,26 @@ const help = `Atlas Sovereign ${version}
 Usage:
   atlas-sovereign audit <dir> [--format table|json|sarif|blueprint]
       [--lang en|ja] [--audience enterprise|municipal|sme]
-      [--fail-on blocker|high|medium] [--emit-patch]
+      [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
       [--prove] [--prover-mode gemini|dual]
+  atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
+  atlas-sovereign skill [--client agy|claude|gemini|cursor]
+  atlas-sovereign self-check [--format table|json]
   atlas-sovereign airlock [--profile <name>] --upstream-cmd <cmd> [--upstream-arg <arg>...]
-  atlas-sovereign mcp-config [--profile <name>...] [--client agy|gemini]
+  atlas-sovereign mcp-config [--profile <name>...] [--client agy|claude|gemini|cursor]
   atlas-sovereign sanitize < telemetry.txt
   atlas-sovereign --help [--lang en|ja] | --version
 
-Audit is offline unless --prove is selected. Reports and proposed patches go to
-stdout; target files are never changed. Defaults: table, lang en, audience enterprise, fail-on high, gemini.
+Audit is offline unless --prove or --with-update is selected. Reports and proposed
+patches go to stdout; target files are never changed. Defaults: table, lang en,
+audience enterprise, fail-on high, gemini.
 --emit-patch includes review-only proposals in the selected report format.
+update inspects multi-stack manifests/lockfiles (Node/JS frameworks, PHP Composer,
+Flutter, Python, Rust, Elixir, Go, Ruby, Terraform, Actions, MCP) read-only and emits
+SemVer-constrained Tier 1/Tier 2 upgrade optimal plans and safe cleanup candidates
+(with optional --live OSV.dev batch check and --baseline Before->After delta).
+skill prints a client-specific /longinus slash-command runbook (stdout only; no writes).
+self-check queries the canonical GitHub repo with hooks disabled and fails open offline.
 For upstream arguments starting with '-', use --upstream-arg=--flag.
 Airlock accepts newline-delimited JSON-RPC; select a trusted MCP server program.
 Profiles: scc, secops, firebase, cloudrun, developer-knowledge, prowler, semgrep.
@@ -63,10 +81,13 @@ const helpJa = `Atlas Sovereign ${version}
 使い方:
   atlas-sovereign audit <dir> [--format table|json|sarif|blueprint]
       [--lang en|ja] [--audience enterprise|municipal|sme]
-      [--fail-on blocker|high|medium] [--emit-patch]
+      [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
       [--prove] [--prover-mode gemini|dual]
+  atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
+  atlas-sovereign skill [--client agy|claude|gemini|cursor]
+  atlas-sovereign self-check [--format table|json]
   atlas-sovereign airlock [--profile <name>] --upstream-cmd <cmd> [--upstream-arg <arg>...]
-  atlas-sovereign mcp-config [--profile <name>...] [--client agy|gemini]
+  atlas-sovereign mcp-config [--profile <name>...] [--client agy|claude|gemini|cursor]
   atlas-sovereign sanitize < telemetry.txt
   atlas-sovereign --help [--lang en|ja] | --version
 
@@ -76,6 +97,10 @@ const helpJa = `Atlas Sovereign ${version}
 --lang ja を指定すると、テーブルおよび Blueprint レポートを日本語で出力します。
 --audience で対象組織プロファイル（enterprise: 大企業・上場企業, municipal: 地方自治体, sme: 中小企業）を切り替えられます。
 --emit-patch はレビュー専用の unified diff をレポートに含めます。
+update は PHP / 全 JS フレームワークを含む全スタックの依存関係・OSV CVE・不要ファイル候補を
+読み取り専用で解析し、SemVer 制約に基づく非破壊 Tier 1 / Tier 2 最適解と推奨 AI モデルを出力します。
+skill は agy / claude / gemini / cursor 向けの /longinus スラッシュコマンド手順を stdout に生成します。
+self-check は公式 GitHub 正本の更新有無を Git フック無効のまま安全に確認します（オフライン時は自動継続）。
 '-' で始まる上流引数には --upstream-arg=--flag を使用してください。
 Airlock は改行区切りの JSON-RPC を仲介します。プロファイル:
   scc, secops, firebase, cloudrun, developer-knowledge, prowler, semgrep.
@@ -111,9 +136,75 @@ export async function main(args: string[]): Promise<number> {
     return 0;
   }
   const command = args[0];
-  if (!['audit', 'sanitize', 'airlock', 'mcp-config'].includes(command)) throw new Error('Unknown command. Use --help.');
+  if (!['audit', 'update', 'skill', 'self-check', 'sanitize', 'airlock', 'mcp-config'].includes(command)) {
+    throw new Error('Unknown command. Use --help.');
+  }
   if (args.length === 2 && ['--help', '-h'].includes(args[1])) {
     process.stdout.write(process.env.ATLAS_LANG === 'ja' ? helpJa : help);
+    return 0;
+  }
+  if (command === 'skill') {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1),
+      strict: true,
+      allowPositionals: true,
+      options: { client: { type: 'string', default: 'agy' } },
+    });
+    if (positionals.length) throw new Error('skill accepts --client only.');
+    const client = values.client as McpConfigClient;
+    if (!['agy', 'claude', 'gemini', 'cursor'].includes(client)) {
+      throw new Error('--client must be agy, claude, gemini or cursor.');
+    }
+    const pkgRoot = tryRealpath(fileURLToPath(new URL('../', import.meta.url))) ?? '<LONGINUS_DIR>';
+    const skill = buildLonginusSlashSkill(client, pkgRoot);
+    process.stdout.write(redactSecrets(skill.content));
+    return 0;
+  }
+  if (command === 'self-check') {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1),
+      strict: true,
+      allowPositionals: true,
+      options: { format: { type: 'string', default: 'json' } },
+    });
+    if (positionals.length) throw new Error('self-check accepts --format only.');
+    if (!['table', 'json'].includes(values.format!)) throw new Error('--format must be table or json.');
+    const pkgRoot = tryRealpath(fileURLToPath(new URL('../', import.meta.url))) ?? process.cwd();
+    const res = checkCanonicalRepoFreshness(pkgRoot);
+    const out =
+      values.format === 'json'
+        ? JSON.stringify(res, null, 2) + '\n'
+        : `LONGINUS Canonical Freshness: ${res.status} (v${res.localVersion}, zeroDeps=${res.zeroDependenciesVerified})\nRepo: ${res.canonicalUrl}\nSync: ${res.safeSyncCommand}\n`;
+    process.stdout.write(redactSecrets(out));
+    return 0;
+  }
+  if (command === 'update') {
+    const { values, positionals } = parseArgs({
+      args: args.slice(1),
+      strict: true,
+      allowPositionals: true,
+      options: {
+        live: { type: 'boolean', default: false },
+        format: { type: 'string', default: 'table' },
+        lang: { type: 'string', default: process.env.ATLAS_LANG ?? 'en' },
+        baseline: { type: 'string' },
+      },
+    });
+    if (positionals.length !== 1) throw new Error('update requires exactly one directory.');
+    if (!['table', 'json'].includes(values.format!)) throw new Error('--format must be table or json.');
+    const lang = normalizeLanguage(values.lang);
+    if (!lang) throw new Error('--lang must be one of the 20 supported language tags.');
+    const report = await runUpdatePreflight(resolve(positionals[0]), { live: values.live });
+    let delta: ReturnType<typeof computeUpdateDelta> | undefined;
+    if (values.baseline) {
+      const baselineParsed = JSON.parse(readFileSync(resolve(values.baseline), 'utf8')) as UpdatePreflightReport;
+      delta = computeUpdateDelta(baselineParsed, report);
+    }
+    const output =
+      values.format === 'json'
+        ? JSON.stringify(delta ? { ...report, delta } : report, null, 2) + '\n'
+        : formatUpdateReportTable(report, lang, delta);
+    process.stdout.write(redactSecrets(output));
     return 0;
   }
   if (command === 'sanitize') {
@@ -144,7 +235,9 @@ export async function main(args: string[]): Promise<number> {
     format: { type: 'string', default: 'table' }, lang: { type: 'string', default: process.env.ATLAS_LANG ?? 'en' },
     audience: { type: 'string', default: process.env.ATLAS_AUDIENCE ?? 'enterprise' },
     'fail-on': { type: 'string', default: 'high' },
-    'emit-patch': { type: 'boolean', default: false }, prove: { type: 'boolean', default: false },
+    'emit-patch': { type: 'boolean', default: false },
+    'with-update': { type: 'boolean', default: false },
+    prove: { type: 'boolean', default: false },
     'prover-mode': { type: 'string', default: 'gemini' },
   } });
   if (positionals.length !== 1) throw new Error('audit requires exactly one directory.');
@@ -175,10 +268,18 @@ export async function main(args: string[]): Promise<number> {
       shieldReport = undefined;
     }
   }
+  let updateReport: UpdatePreflightReport | undefined;
+  if (values['with-update'] && !incomplete) {
+    try {
+      updateReport = await runUpdatePreflight(realDir, { live: false });
+    } catch {
+      updateReport = undefined;
+    }
+  }
   const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang)
-    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport })
+    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport })
     : JSON.stringify(JSON.parse(redactSecrets(JSON.stringify(values.format === 'sarif' ? toSarif(graph, version, prover, remediations)
-      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}) }))), null, 2) + '\n';
+      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
   process.stdout.write(values.format === 'table' || values.format === 'blueprint' ? redactSecrets(report) : report);
   if (incomplete || prover?.status === 'ERROR') return 2;
   return prover?.status === 'BLOCKER' || meetsThreshold(graph, values['fail-on'] as Severity) ? 1 : 0;
