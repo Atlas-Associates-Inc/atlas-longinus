@@ -55,6 +55,7 @@
   let techCatalog = [];
   let techCategories = [];
   let techSummary = null;
+  let latestUpdatePlanPayload = null;
   let activeTechCategory = 'all';
   /** @type {Set<string>} */
   let detectedTechTokens = new Set();
@@ -364,6 +365,27 @@
     renderStrideTable(report.strideMatrix);
     renderFindingsTable(report.findings);
     renderDestructionCertificate(report.destructionCertificate);
+    if (!latestUpdatePlanPayload || latestUpdatePlanPayload.preflight?.cwd !== report.targetPath) {
+      latestUpdatePlanPayload = null;
+      renderAuditCoverageGaps(report.coverageLedger);
+    }
+  }
+
+  /**
+   * @param {any} ledger
+   */
+  function renderAuditCoverageGaps(ledger) {
+    if (!updateActionsList) return;
+    clearChildren(updateActionsList);
+    if (!ledger || !Array.isArray(ledger.gaps)) return;
+    const isJa = uiLang === 'ja';
+    for (const gap of ledger.gaps) {
+      const samples = Array.isArray(gap.samplePaths) && gap.samplePaths.length > 0 ? ` (${gap.samplePaths.join(', ')})` : '';
+      const text = isJa
+        ? `⚠️ 未カバー / 限界開示 [${gap.category}]: ${gap.labelJa}${samples} → ${gap.actionJa}`
+        : `⚠️ Coverage Boundary [${gap.category}]: ${gap.labelEn}${samples} -> ${gap.actionEn}`;
+      updateActionsList.appendChild(el('li', 'attack-path-item', text));
+    }
   }
 
   /**
@@ -1076,6 +1098,11 @@
       langToggleBtn.textContent = isJa ? 'EN / 日本語 (現在: JA)' : 'EN / 日本語 (Active: EN)';
     }
     renderTechCatalog();
+    if (latestUpdatePlanPayload) {
+      renderUpdatePlan(latestUpdatePlanPayload);
+    } else if (latestReport?.coverageLedger) {
+      renderAuditCoverageGaps(latestReport.coverageLedger);
+    }
   }
 
   /**
@@ -1150,7 +1177,7 @@
       techStatTotalVal.textContent = String(techCatalog.length);
     }
     if (techStatOsvVal && techSummary) {
-      techStatOsvVal.textContent = String(techSummary.osvEcosystemCount ?? 8);
+      techStatOsvVal.textContent = String(techSummary.osvEcosystemCount ?? 10);
     }
   }
 
@@ -1159,6 +1186,7 @@
    */
   function renderUpdatePlan(payload) {
     if (!updateOsvBadge || !updatePlanKpis || !updateFrameworksList || !updateActionsList) return;
+    latestUpdatePlanPayload = payload;
     const preflight = payload?.preflight;
     clearChildren(updatePlanKpis);
     clearChildren(updateFrameworksList);
@@ -1222,6 +1250,16 @@
             : '✓ Dependency constraints and indexed lockfiles are clean. Displaying Frontier AI Model recommendations for /longinus runs.',
         ),
       );
+    }
+    const gaps = preflight.coverageLedger?.gaps;
+    if (Array.isArray(gaps) && gaps.length > 0) {
+      for (const gap of gaps) {
+        const samples = Array.isArray(gap.samplePaths) && gap.samplePaths.length > 0 ? ` (${gap.samplePaths.join(', ')})` : '';
+        const text = isJa
+          ? `⚠️ 未カバー / 限界開示 [${gap.category}]: ${gap.labelJa}${samples} → ${gap.actionJa}`
+          : `⚠️ Coverage Boundary [${gap.category}]: ${gap.labelEn}${samples} -> ${gap.actionEn}`;
+        updateActionsList.appendChild(el('li', 'attack-path-item', text));
+      }
     }
   }
 

@@ -4,6 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactSecrets, redactSecretsPreserveLines } from './redactor.ts';
 import {
+  buildCoverageLedgerFromPaths,
+  buildStacksFromRelativePaths,
+  type CoverageGapLedger,
+} from './coverage-ledger.ts';
+import { parseLockfilesForOsv } from './update-preflight.ts';
+import {
   classifyFileStack,
   evaluateFileRules,
   parseLocalJsImports,
@@ -89,7 +95,7 @@ const IGNORED_DIRS = new Set([
   'vendor',
 ]);
 
-const KNOWN_MEDIA_ARCHIVE_EXTS = new Set([
+export const KNOWN_MEDIA_ARCHIVE_EXTS = new Set([
   '.png',
   '.jpg',
   '.jpeg',
@@ -123,7 +129,6 @@ const KNOWN_MEDIA_ARCHIVE_EXTS = new Set([
   '.log',
   '.svg',
   '.map',
-  '.sql',
   '.csv',
 ]);
 
@@ -210,6 +215,7 @@ export interface StaticScanResult {
     edges: TrustBoundaryEdge[];
   };
   craftProfile: EngineeringCraftProfile;
+  coverageLedger?: CoverageGapLedger;
   architectureDigest: string;
 }
 
@@ -495,6 +501,7 @@ export async function runStaticRepositoryScan(
 
     const findings: SecurityFinding[] = [];
     const manifestSet = new Set<string>();
+    const shebangShellPaths = new Set<string>();
     const pendingRuleContexts: FileContext[] = [];
     const firebaseJsonContents: string[] = [];
     const governanceRefTexts: string[] = [];
@@ -813,12 +820,19 @@ export async function runStaticRepositoryScan(
 
           scannedFiles += 1;
           const rawContent = buf.toString('utf8');
+          const firstLine = entryExt === '' ? (rawContent.slice(0, 160).split(/\r?\n/, 1)[0] ?? '') : '';
+          const isShebangShell =
+            entryExt === '' &&
+            /^#!\s*\/(?:usr\/bin\/env\s+(?:-S\s+)?)?(?:bin\/|usr\/bin\/)?(?:ba|z|da|k|a)?sh\b/.test(firstLine);
+          if (isShebangShell) {
+            shebangShellPaths.add(safeRelPath);
+          }
           if (isDocOrConfigArtifact(safeRelPath, entry.name, entryExt)) {
             docAndConfigFiles += 1;
             docAndConfigBytes += buf.length;
           }
           if (!isProseOrSpecDocOnly(safeRelPath, entry.name, entryExt)) {
-            const stack = classifyFileStack(safeRelPath);
+            const stack = classifyFileStack(safeRelPath, isShebangShell);
             stackFileCounts[stack] += 1;
           }
 
@@ -879,6 +893,7 @@ export async function runStaticRepositoryScan(
             redactedContent: redaction.redactedText,
             redactedLines: redaction.redactedLines,
             redactedLineNumbers: redaction.redactedLineNumbers,
+            ...(isShebangShell ? { isShellScript: true } : {}),
             ...(isLonginusSelfPatternFile ? { skipSelfPatternDefinitions: true } : {}),
           };
 
@@ -937,6 +952,7 @@ export async function runStaticRepositoryScan(
     }
 
     const repoContext = buildRepoScanContext({
+      canonicalRoot,
       pendingRuleContexts,
       manifestSet,
       firebaseJsonContents,
@@ -977,6 +993,15 @@ export async function runStaticRepositoryScan(
     };
 
     const manifestPaths = Array.from(manifestSet).sort();
+    const manifestStacks = buildStacksFromRelativePaths(manifestPaths);
+    const lockedPackagesIndexed = parseLockfilesForOsv(canonicalRoot, manifestStacks).length;
+    const coverageLedger = buildCoverageLedgerFromPaths({
+      relativePaths: manifestPaths,
+      rootReal: canonicalRoot,
+      shebangShellPaths,
+      lockedPackagesIndexed,
+      stacksOverride: manifestStacks,
+    });
 
     if (testFiles === 0 && rawGodModuleCandidates.length > 0) {
       for (const candidate of rawGodModuleCandidates) {
@@ -1032,6 +1057,7 @@ export async function runStaticRepositoryScan(
       findings,
       trustGraph,
       craftProfile,
+      coverageLedger,
       architectureDigest,
     };
     if (truncationReason !== undefined) {
@@ -1129,7 +1155,43 @@ function corpusReferencesDir(corpus: string, dir: string, topDir: string, leafDi
   return false;
 }
 
+function detectRubySafeYamlDefault(
+  canonicalRoot: string,
+  manifestSet: ReadonlySet<string>,
+  pendingRuleContexts: readonly FileContext[],
+): boolean {
+  for (const ctx of pendingRuleContexts) {
+    if (ctx.baseName === '.ruby-version') {
+      const ver = ctx.redactedContent.trim();
+      if (/^(?:ruby-)?(?:3\.[1-9]|3\.\d{2,}|[4-9]\.)/.test(ver)) {
+        return true;
+      }
+    }
+  }
+  for (const relPath of manifestSet) {
+    if (path.posix.basename(relPath) !== 'Gemfile.lock') continue;
+    try {
+      const abs = path.join(canonicalRoot, relPath);
+      const lst = fsSync.lstatSync(abs);
+      if (!lst.isFile() || lst.isSymbolicLink() || lst.size > 256 * 1024) continue;
+      const real = fsSync.realpathSync(abs);
+      if (!real.startsWith(canonicalRoot + path.sep) && real !== canonicalRoot) continue;
+      const raw = fsSync.readFileSync(real, 'utf8');
+      if (
+        /^\s+psych\s+\(([4-9]|\d{2,})\./m.test(raw) ||
+        /RUBY VERSION[\s\S]{0,64}ruby\s+(?:3\.[1-9]|3\.\d{2,}|[4-9]\.)/i.test(raw)
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore unreadable Gemfile.lock
+    }
+  }
+  return false;
+}
+
 function buildRepoScanContext(params: {
+  canonicalRoot: string;
   pendingRuleContexts: readonly FileContext[];
   manifestSet: ReadonlySet<string>;
   firebaseJsonContents: readonly string[];
@@ -1254,10 +1316,17 @@ function buildRepoScanContext(params: {
     }
   }
 
+  const rubySafeYamlDefault = detectRubySafeYamlDefault(
+    params.canonicalRoot,
+    params.manifestSet,
+    params.pendingRuleContexts,
+  );
+
   return {
     jsModules,
     publicHostingRewriteFunctions,
     orphanDirectories,
+    rubySafeYamlDefault,
   };
 }
 

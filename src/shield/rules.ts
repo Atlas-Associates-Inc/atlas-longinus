@@ -20,6 +20,7 @@ export interface RepoScanContext {
   jsModules: ReadonlyMap<string, JsModuleRecord>;
   publicHostingRewriteFunctions: ReadonlySet<string>;
   orphanDirectories: ReadonlySet<string>;
+  rubySafeYamlDefault?: boolean;
 }
 
 export interface FileContext {
@@ -30,6 +31,7 @@ export interface FileContext {
   redactedLines: readonly string[];
   redactedLineNumbers: readonly number[];
   skipSelfPatternDefinitions?: boolean;
+  isShellScript?: boolean;
   repoContext?: RepoScanContext;
 }
 
@@ -85,7 +87,7 @@ function isNonProductionOrTemplateFile(ctx: FileContext): boolean {
   if (
     /(?:^|\/)(?:test|tests|__tests__|__mocks__)\//i.test(rel) ||
     /\.(?:test|spec)\.[a-z0-9]+$/i.test(base) ||
-    /(?:^test_|_test|_spec)\.(?:dart|go|py|rs|ts|js|mjs|cjs|exs)$/i.test(base) ||
+    /(?:^test_|_test|_spec)\.(?:dart|go|py|rs|ts|js|mjs|cjs|exs|rb)$/i.test(base) ||
     /^test_[a-z0-9_]+\.[a-z0-9]+$/i.test(base) ||
     /(?:^|\/)config\/(?:dev|test)\.exs$/i.test(rel)
   ) {
@@ -1269,6 +1271,49 @@ if (parsed.protocol !== 'https:' || parsed.hostname.startsWith('[') || !ALLOWED_
     verificationHint:
       '169.254.169.254・127.0.0.1・[fec0::1]・[::ffff:169.254.169.254]・未登録外部ドメインを渡した際にリクエスト送信前に拒否されることをテストで確認。',
   },
+  {
+    ruleId: 'LNG-TS-009',
+    title: 'Node / Deno / NestJS / Prisma / GraphQL フレームワーク境界の安全性欠如',
+    stack: 'ts-web-api',
+    severity: 'high',
+    stride: 'Tampering',
+    cwe: 'CWE-89',
+    owaspAsvs: 'V5.3.4 & V9.1.1 Framework Boundary Hardening',
+    appliesTo: (ctx) =>
+      JS_TS_EXTS.has(ctx.ext) || ctx.baseName === 'deno.json' || ctx.baseName === 'deno.jsonc',
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line) => {
+        if (/\.\$(?:queryRawUnsafe|executeRawUnsafe)\s*\(/.test(line)) {
+          return { severityOverride: 'critical' };
+        }
+        if (
+          /\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]0['"]/.test(line) ||
+          /\brejectUnauthorized\s*:\s*false\b/.test(line)
+        ) {
+          return { severityOverride: 'high' };
+        }
+        if (/\bnew\s+ValidationPipe\s*\(\s*\)/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        if (/^\s*introspection\s*:\s*true\b/.test(line) && !/\bNODE_ENV\b/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        if (
+          (ctx.baseName === 'deno.json' || ctx.baseName === 'deno.jsonc') &&
+          /\bdeno\s+(?:run|serve)\s+(?:-[A-Za-z]*A\b|--allow-all\b)/.test(line)
+        ) {
+          return { severityOverride: 'medium' };
+        }
+        return false;
+      }),
+    rootCause:
+      'Prisma `$queryRawUnsafe` は SQL 注入を招き、`rejectUnauthorized: false` は TLS 検証を無効化します。また NestJS の素の `ValidationPipe()`・GraphQL 常時 `introspection: true`・Deno `--allow-all` は過権限/情報露出につながります。',
+    defensivePatch: `// 防御パッチ: パラメータ化 Prisma $queryRaw / NestJS whitelist ValidationPipe / Deno 最小権限許可
+const users = await prisma.$queryRaw\`SELECT id FROM accounts WHERE email = \${email}\`;
+app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+// deno.json: deno run --allow-net=api.example.com main.ts`,
+    verificationHint: '$queryRawUnsafe, rejectUnauthorized: false, 未制限 ValidationPipe(), deno --allow-all が 0 件であることを確認。',
+  },
 
   // =========================================================================
   // 2. Flutter / Dart + Firebase (flutter-firebase)
@@ -1509,6 +1554,48 @@ mutation UpdateProfile($displayName: String!) @auth(level: USER) {
   // =========================================================================
   // 3. Python / Go / Cloud Run / Docker (python-go-cloud)
   // =========================================================================
+  {
+    ruleId: 'LNG-SWF-001',
+    title: 'Swift / Apple ATS 無効化・TLS 信頼バイパス・UserDefaults 機密保存・WKWebView 注入',
+    stack: 'flutter-firebase',
+    severity: 'high',
+    stride: 'Information Disclosure',
+    cwe: 'CWE-319',
+    owaspAsvs: 'V9.1.1 & V2.10.4 Apple Mobile Transport & Keychain Hardening',
+    appliesTo: (ctx) => ctx.ext === '.swift' || ctx.baseName === 'Info.plist',
+    evaluate: (ctx) => {
+      if (ctx.baseName === 'Info.plist') {
+        return findMatchingLines(ctx, (line, idx, all) => {
+          if (!/<key>\s*NSAllowsArbitraryLoads\s*<\/key>/i.test(line)) return false;
+          const nextWindow = all.slice(idx, Math.min(all.length, idx + 3)).join('\n');
+          return /<true\s*\/>/i.test(nextWindow);
+        });
+      }
+      const hasSecTrustEval = /\bSecTrustEvaluateWithError\b/.test(ctx.redactedContent);
+      return findMatchingLines(ctx, (line) => {
+        if (!hasSecTrustEval && /\bURLCredential\s*\(\s*trust\s*:/.test(line)) {
+          return true;
+        }
+        if (
+          /\bUserDefaults\.standard\.set\s*\([^)]*forKey\s*:\s*"[^"]*(?:token|secret|password|api_?key|jwt|private_?key)[^"]*"/i.test(
+            line,
+          )
+        ) {
+          return true;
+        }
+        if (/\.evaluateJavaScript\s*\(\s*"[^"]*\\\(/.test(line)) {
+          return true;
+        }
+        return false;
+      });
+    },
+    rootCause:
+      'Info.plist の `NSAllowsArbitraryLoads = true` や `URLCredential(trust:)` は TLS 保護を無効化し、`UserDefaults.standard` は暗号化されないため Keychain へ退避する必要があります。',
+    defensivePatch: `// 防御パッチ (Swift): ATS を有効維持し、機密は Keychain (SecItemAdd) へ格納
+let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: "session", kSecValueData as String: tokenData]
+SecItemAdd(query as CFDictionary, nil)`,
+    verificationHint: 'NSAllowsArbitraryLoads true、無検証 URLCredential(trust:)、UserDefaults 機密保存が 0 件であることを確認。',
+  },
   {
     ruleId: 'LNG-CLD-001',
     title: 'Python シェル経由コマンド実行または安全でないデシリアライズ',
@@ -1825,6 +1912,342 @@ require ALLOWED_PAGES[$pageKey];
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);`,
     verificationHint: 'include/require への外部変数直渡しおよび CURLOPT_SSL_VERIFYPEER false が 0 件であることを確認。',
   },
+  {
+    ruleId: 'LNG-K8S-001',
+    title: 'Kubernetes / Compose コンテナの特権昇格・ホスト名前空間共有・cluster-admin 過剰付与',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-250',
+    owaspAsvs: 'V14.2.1 Container & Pod Security Standards (Restricted)',
+    appliesTo: (ctx) =>
+      (ctx.ext === '.yaml' || ctx.ext === '.yml') &&
+      (/(?:^|\n)\s*apiVersion\s*:/m.test(ctx.redactedContent) ||
+        /^(?:docker-)?compose(?:\.[A-Za-z0-9_-]+)?\.ya?ml$/i.test(ctx.baseName)),
+    evaluate: (ctx) => {
+      const hits = findMatchingLines(ctx, (line) => {
+        if (line.trim().startsWith('#')) return false;
+        if (
+          /^\s*(?:privileged|allowPrivilegeEscalation|hostNetwork|hostPID|hostIPC)\s*:\s*true\b/.test(line) ||
+          /\/var\/run\/docker\.sock\b/.test(line)
+        ) {
+          return { severityOverride: 'critical' };
+        }
+        if (/^\s*runAsUser\s*:\s*0\b/.test(line) || /^\s*runAsNonRoot\s*:\s*false\b/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        return false;
+      });
+      if (
+        hits.length === 0 &&
+        /name:\s*cluster-admin\b/.test(ctx.redactedContent) &&
+        /(?:system:anonymous|system:unauthenticated|kind:\s*ServiceAccount[\s\S]{0,120}?name:\s*default\b)/.test(
+          ctx.redactedContent,
+        )
+      ) {
+        const idx = ctx.redactedLines.findIndex((l) => /cluster-admin\b/.test(l));
+        if (idx >= 0) {
+          hits.push({ line: idx + 1, snippet: sliceRedactedWindow(ctx.redactedLines, idx), severityOverride: 'critical' });
+        }
+      }
+      return hits;
+    },
+    rootCause:
+      '`privileged: true`、`hostNetwork/hostPID`、`/var/run/docker.sock` マウント、`default` ServiceAccount への `cluster-admin` 付与は Pod からノード全体へのエスケープを許します。',
+    defensivePatch: `# 防御パッチ: Pod Security Standards (Restricted) + 最小権限 RBAC Role
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]`,
+    verificationHint: 'privileged: true, docker.sock マウント, cluster-admin 過剰バインドが 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-AWS-001',
+    title: 'AWS IAM ワイルドカード全権限・IMDSv1 許容・Lambda URL 未認証公開',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-269',
+    owaspAsvs: 'V4.1.2 Cloud Least-Privilege IAM & Metadata Hardening',
+    appliesTo: (ctx) =>
+      (ctx.ext === '.tf' ||
+        ctx.ext === '.yaml' ||
+        ctx.ext === '.yml' ||
+        (ctx.ext === '.json' &&
+          ctx.baseName !== 'package.json' &&
+          ctx.baseName !== 'tsconfig.json' &&
+          ctx.baseName !== 'package-lock.json' &&
+          ctx.baseName !== 'composer.lock')) &&
+      /(?:aws_|AWSTemplateFormatVersion|"Effect"\s*:\s*"Allow")/.test(ctx.redactedContent),
+    evaluate: (ctx) => {
+      const hasLambdaUrl = /aws_lambda_function_url|AWS::Lambda::Url/.test(ctx.redactedContent);
+      const hits = findMatchingLines(ctx, (line) => {
+        if (line.trim().startsWith('#')) return false;
+        if (/\bhttp_tokens\s*=\s*["']optional["']/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        if (hasLambdaUrl && (/\bauthorization_type\s*=\s*["']NONE["']/.test(line) || /\bAuthType\s*:\s*NONE\b/.test(line))) {
+          return { severityOverride: 'high' };
+        }
+        return false;
+      });
+      for (let i = 0; i < ctx.redactedLines.length; i++) {
+        const line = ctx.redactedLines[i] ?? '';
+        if (line.trim().startsWith('#')) continue;
+        if (!/(?:"Effect"|effect)\s*[:=]\s*["']Allow["']/i.test(line)) continue;
+        const win = ctx.redactedLines.slice(Math.max(0, i - 2), Math.min(ctx.redactedLines.length, i + 8)).join('\n');
+        const hasWildcardAction = /(?:"Action"|actions?)\s*[:=]\s*(?:\[\s*)?["']\*["']/i.test(win);
+        const hasWildcardResource = /(?:"Resource"|resources?)\s*[:=]\s*(?:\[\s*)?["']\*["']/i.test(win);
+        if (hasWildcardAction && hasWildcardResource) {
+          hits.push({ line: i + 1, snippet: sliceRedactedWindow(ctx.redactedLines, i), severityOverride: 'critical' });
+          break;
+        }
+      }
+      return hits;
+    },
+    rootCause:
+      'AWS IAM で `Action: "*"` × `Resource: "*"` を許可するとアカウント全侵害に至り、`http_tokens = "optional"`（IMDSv1）は SSRF 経由での認証情報窃取を許します。',
+    defensivePatch: `# 防御パッチ (Terraform): IMDSv2 強制 + リソース単位の最小権限 IAM
+metadata_options {
+  http_tokens = "required"
+}`,
+    verificationHint: 'IAM 全権限ワイルドカード (*/*), http_tokens="optional", Lambda Auth=NONE が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-PY-002',
+    title: 'FastAPI / Django / SQLAlchemy Web フレームワーク設定不備（CORS 認証情報全開放・CSRF 無効化・DEBUG 固定）',
+    stack: 'python-go-cloud',
+    severity: 'high',
+    stride: 'Tampering',
+    cwe: 'CWE-352',
+    owaspAsvs: 'V4.2.2 & V14.5.3 Web Framework CSRF, CORS & Query Hardening',
+    appliesTo: (ctx) => ctx.ext === '.py',
+    evaluate: (ctx) => {
+      const hits = findMatchingLines(ctx, (line) => {
+        if (line.trim().startsWith('#')) return false;
+        if (/\btext\s*\(\s*f['"](?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(line)) {
+          return { severityOverride: 'critical' };
+        }
+        if (/^\s*@csrf_exempt\b/.test(line) || /\bmark_safe\s*\(\s*(?!['"])[A-Za-z_]/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        if (/^\s*DEBUG\s*=\s*True\s*(?:#.*)?$/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        return false;
+      });
+      if (/CORSMiddleware/.test(ctx.redactedContent)) {
+        for (let i = 0; i < ctx.redactedLines.length; i++) {
+          if (!/CORSMiddleware/.test(ctx.redactedLines[i] ?? '')) continue;
+          const win = ctx.redactedLines.slice(i, Math.min(ctx.redactedLines.length, i + 14)).join('\n');
+          if (/allow_credentials\s*=\s*True/.test(win) && /allow_origins\s*=\s*\[\s*['"]\*['"]\s*\]/.test(win)) {
+            hits.push({ line: i + 1, snippet: sliceRedactedWindow(ctx.redactedLines, i), severityOverride: 'high' });
+            break;
+          }
+        }
+      }
+      return hits;
+    },
+    rootCause:
+      'Django `@csrf_exempt`・`DEBUG=True`・`mark_safe()` や SQLAlchemy `text(f"...")`、FastAPI の `allow_credentials=True` × `allow_origins=["*"]` は CSRF・XSS・SQLi・環境情報露出に直結します。',
+    defensivePatch: `# 防御パッチ: 明示的 Origin 許可 + パラメータ束縛 + DEBUG 環境変数化
+DEBUG = os.environ.get("DJANGO_DEBUG", "false").lower() == "true"
+stmt = text("SELECT id FROM orders WHERE code = :code")`,
+    verificationHint: '@csrf_exempt, DEBUG=True 固定, text(f"..."), FastAPI wildcard+credentials CORS が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-GO-002',
+    title: 'Go シェル経由コマンド実行・template.HTML 非エスケープ出力・math/rand による秘密値生成',
+    stack: 'python-go-cloud',
+    severity: 'high',
+    stride: 'Tampering',
+    cwe: 'CWE-78',
+    owaspAsvs: 'V5.2.4 & V6.3.1 Go Command, Template & CSPRNG Isolation',
+    appliesTo: (ctx) => ctx.ext === '.go',
+    evaluate: (ctx) => {
+      const hasSecretUsage = /(?:token|secret|nonce|api_?key|password)/i.test(
+        ctx.redactedLines.filter((l) => !l.trim().startsWith('//')).join('\n'),
+      );
+      return findMatchingLines(ctx, (line) => {
+        if (/\bexec\.Command(?:Context)?\s*\([^)]*["'](?:sh|bash|\/bin\/sh|\/bin\/bash)["']\s*,\s*["']-c["']/.test(line)) {
+          return { severityOverride: 'critical' };
+        }
+        if (/\btemplate\.(?:HTML|JS|URL)\s*\(\s*(?!")[A-Za-z_]/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        if (hasSecretUsage && /"math\/rand"/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        return false;
+      });
+    },
+    rootCause:
+      '`exec.Command("sh", "-c", ...)` はシェル解釈によるコマンド注入を招き、`template.HTML()` は Go テンプレートの自動エスケープを無効化、`"math/rand"` は予測可能なトークン生成につながります。',
+    defensivePatch: `// 防御パッチ (Go): 引数配列で直接起動 + crypto/rand 使用
+cmd := exec.CommandContext(ctx, "/usr/bin/git", "status", "--porcelain")
+_, _ = crypto_rand.Read(tokenBuf)`,
+    verificationHint: 'exec.Command("sh", "-c"), template.HTML(var), 認証用途での "math/rand" が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-RS-001',
+    title: 'Rust シェルコマンド注入・TLS 検証無効化・format! SQL・SAFETY 根拠なき unsafe',
+    stack: 'python-go-cloud',
+    severity: 'high',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-78',
+    owaspAsvs: 'V5.2.4 & V9.1.1 Rust Memory, TLS & Command Safety',
+    appliesTo: (ctx) => ctx.ext === '.rs',
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line, idx, all) => {
+        if (/\bsqlx::query(?:_as)?\s*\(\s*&\s*format!\s*\(/.test(line)) {
+          return { severityOverride: 'critical' };
+        }
+        if (/\bCommand::new\s*\(\s*"(?:sh|bash|cmd)"\s*\)/.test(line)) {
+          const win = all.slice(idx, Math.min(all.length, idx + 3)).join(' ');
+          if (/\.arg\s*\(\s*"(?:-c|\/C)"/.test(win)) {
+            return { severityOverride: 'critical' };
+          }
+        }
+        if (/\bdanger_accept_invalid_(?:certs|hostnames)\s*\(\s*true\s*\)/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        if (/\bstd::mem::transmute\b/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        if (/\bunsafe\s*\{/.test(line)) {
+          const commentWindow = all.slice(Math.max(0, idx - 2), idx + 1).join('\n');
+          if (!/\/\/\s*SAFETY:/i.test(commentWindow)) {
+            return { severityOverride: 'medium' };
+          }
+        }
+        return false;
+      }),
+    rootCause:
+      '`Command::new("sh").arg("-c")`, `danger_accept_invalid_certs(true)`, `sqlx::query(&format!(...))`, および `// SAFETY:` 不変条件のない `unsafe` ブロックは重大な侵害原因になります。',
+    defensivePatch: `// 防御パッチ (Rust): 直接プロセス起動・バインドクエリ・SAFETY 不変条件明記
+let out = Command::new("/usr/bin/env").arg("status").output()?;
+sqlx::query("SELECT id FROM users WHERE id = $1").bind(user_id);`,
+    verificationHint: 'danger_accept_invalid_certs, sqlx format!, SAFETY 註釈なし unsafe が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-EX-001',
+    title: 'Elixir / Phoenix 動的評価・unsafe binary_to_term・Atom 枯渇 DoS・SQL/HTML 生展開',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-502',
+    owaspAsvs: 'V5.5.1 BEAM Atom Table & Phoenix Deserialization Safety',
+    appliesTo: (ctx) =>
+      ctx.ext === '.ex' || ctx.ext === '.exs' || ctx.ext === '.heex' || ctx.ext === '.leex',
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line) => {
+        if (line.trim().startsWith('#')) return false;
+        if (
+          /\bCode\.eval_string\s*\(/.test(line) ||
+          (/:erlang\.binary_to_term\s*\(/.test(line) && !/:safe\b/.test(line)) ||
+          /(?:^|\s):os\.cmd\s*\(/.test(line) ||
+          /\bSystem\.cmd\s*\(\s*"(?:sh|bash)"\s*,\s*\[\s*"-c"/.test(line) ||
+          /\bEcto\.Adapters\.SQL\.query!?\s*\([^,]+,\s*"(?:SELECT|INSERT|UPDATE|DELETE)\b[^"]*#\{/i.test(line)
+        ) {
+          return { severityOverride: 'critical' };
+        }
+        if (
+          /\bString\.to_atom\s*\(\s*(?!":|")[A-Za-z_]/.test(line) ||
+          /\bPhoenix\.HTML\.raw\s*\(|\braw\s*\(\s*(?!["'<])[A-Za-z_@]/.test(line)
+        ) {
+          return { severityOverride: 'high' };
+        }
+        return false;
+      }),
+    rootCause:
+      '`:safe` オプション無しの `:erlang.binary_to_term` や `Code.eval_string` は任意コード実行を許し、`String.to_atom` は回収されない BEAM Atom テーブル枯渇（ノード停止）を引き起こします。',
+    defensivePatch: `# 防御パッチ (Elixir): :safe 付きデコード & String.to_existing_atom & Ecto バインド
+term = :erlang.binary_to_term(payload, [:safe])
+atom = String.to_existing_atom(user_key)`,
+    verificationHint: 'binary_to_term(:safe 無), Code.eval_string, String.to_atom(動的引数), Ecto SQL補間が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-RB-001',
+    title: 'Ruby / Rails 安全でないデシリアライズ・OS コマンド実行・ActiveRecord SQL 注入・CSRF/XSS 露出',
+    stack: 'python-go-cloud',
+    severity: 'critical',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-502',
+    owaspAsvs: 'V5.5.1 & V5.3.4 Rails Deserialization, SQLi & CSRF Hardening',
+    appliesTo: (ctx) => ctx.ext === '.rb' || ctx.ext === '.erb',
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line) => {
+        if (line.trim().startsWith('#')) return false;
+        if (
+          /\bMarshal\.load\s*\(/.test(line) ||
+          /\b(?:YAML|Psych)\.unsafe_load\s*\(/.test(line) ||
+          /\bsystem\s*\(\s*"[^"]*#\{/.test(line) ||
+          /\.(?:where|find_by_sql|order|having)\s*\(\s*"[^"]*#\{/.test(line)
+        ) {
+          return { severityOverride: 'critical' };
+        }
+        if (
+          /\bskip_before_action\s+:verify_authenticity_token\b/.test(line) ||
+          (/\bparams\b|#\{/.test(line) && /\.html_safe\b/.test(line)) ||
+          /<%==\s*/.test(line)
+        ) {
+          return { severityOverride: 'high' };
+        }
+        if (/\bYAML\.load\s*\(/.test(line) && !/\bYAML\.(?:safe_load|unsafe_load)\b/.test(line)) {
+          if (ctx.repoContext?.rubySafeYamlDefault === true) return false;
+          return { severityOverride: 'medium' };
+        }
+        return false;
+      }),
+    rootCause:
+      '`Marshal.load`・`YAML.unsafe_load`（および Ruby 3.1 未満 / Psych 4 未満における `YAML.load`）・文字列補間 `where("...#{}")`・`<%==`・`skip_before_action :verify_authenticity_token` は RCE・SQL 注入・XSS・CSRF バイパスにつながります。`YAML.safe_load` の明示利用を推奨します。',
+    defensivePatch: `# 防御パッチ (Ruby/Rails): YAML.safe_load + プレースホルダバインド + CSRF 有効維持
+data = YAML.safe_load(raw_yaml, permitted_classes: [Date])
+User.where("email = ?", params[:email])`,
+    verificationHint: 'Marshal.load, YAML.unsafe_load, 未固定環境の YAML.load, 補間 SQL where("...#{}"), skip verify_authenticity_token が 0 件であることを確認。',
+  },
+  {
+    ruleId: 'LNG-SH-001',
+    title: 'Shell スクリプトの動的 eval・リモートパイプ実行 (curl | sh)・危険な変数展開 rm -rf・過剰権限 chmod 777',
+    stack: 'python-go-cloud',
+    severity: 'high',
+    stride: 'Elevation of Privilege',
+    cwe: 'CWE-78',
+    owaspAsvs: 'V14.2.1 Shell & CI Script Hardening',
+    appliesTo: (ctx) =>
+      !isNonProductionOrTemplateFile(ctx) &&
+      (ctx.ext === '.sh' || ctx.ext === '.bash' || ctx.ext === '.zsh' || ctx.isShellScript === true),
+    evaluate: (ctx) =>
+      findMatchingLines(ctx, (line) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) return false;
+        if (/(?:^|[;&|]\s*|\s)eval\s+(?:["']?\$|\`)/.test(line)) {
+          return { severityOverride: 'critical' };
+        }
+        if (/\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:\/usr\/bin\/env\s+)?(?:ba|z|da)?sh\b/.test(line)) {
+          return { severityOverride: 'high' };
+        }
+        if (
+          /\brm\s+-[A-Za-z]*r[A-Za-z]*f[A-Za-z]*\s+["']?\/?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?["']?\/(?:\*|\s|["']|$)/.test(
+            line,
+          ) &&
+          !/\$\{[A-Za-z_][A-Za-z0-9_]*:\?/.test(line)
+        ) {
+          return { severityOverride: 'high' };
+        }
+        if (/\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx)\b/.test(line)) {
+          return { severityOverride: 'medium' };
+        }
+        return false;
+      }, 6),
+    rootCause:
+      'シェルでの `eval "$var"` や `curl | bash` は任意コード実行を招き、`:?` ガード無しの `rm -rf "$DIR/"` は未定義変数時にルート破壊を引き起こします。`chmod 777` は全ユーザーへ書換権限を開放します。',
+    defensivePatch: `# 防御パッチ (Shell): set -euo pipefail + 安全な変数ガード + chmod 750
+set -euo pipefail
+rm -rf "\${BUILD_DIR:?}/dist"`,
+    verificationHint: 'eval 動的展開, curl|bash, 未ガード rm -rf "$VAR/", chmod 777 が 0 件であることを確認。',
+  },
 
   // =========================================================================
   // 4. Supply-Chain & Secrets (supply-chain-secrets)
@@ -2100,15 +2523,25 @@ export function evaluateFileRules(ctx: FileContext): SecurityFinding[] {
   return findings;
 }
 
-export function classifyFileStack(relativePath: string): StackDomain {
+export function classifyFileStack(relativePath: string, isShellScript = false): StackDomain {
   const ext = path.extname(relativePath).toLowerCase();
   const base = path.basename(relativePath);
+  if (
+    isShellScript ||
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.zsh'
+  ) {
+    return 'python-go-cloud';
+  }
   if (
     ext === '.dart' ||
     ext === '.rules' ||
     ext === '.gql' ||
     ext === '.graphql' ||
+    ext === '.swift' ||
     base === 'pubspec.yaml' ||
+    base === 'Package.swift' ||
     base === 'firebase.json' ||
     base === 'dataconnect.yaml' ||
     base === 'AndroidManifest.xml' ||
@@ -2124,9 +2557,19 @@ export function classifyFileStack(relativePath: string): StackDomain {
     ext === '.py' ||
     ext === '.go' ||
     ext === '.tf' ||
+    ext === '.rs' ||
+    ext === '.ex' ||
+    ext === '.exs' ||
+    ext === '.heex' ||
+    ext === '.leex' ||
+    ext === '.rb' ||
+    ext === '.erb' ||
     base === 'Dockerfile' ||
     base.startsWith('Dockerfile.') ||
     base === 'go.mod' ||
+    base === 'Cargo.toml' ||
+    base === 'mix.exs' ||
+    base === 'Gemfile' ||
     base === 'pyproject.toml' ||
     base === 'requirements.txt'
   ) {

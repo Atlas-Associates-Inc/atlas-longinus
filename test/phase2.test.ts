@@ -472,7 +472,9 @@ test('polyglot generated directories skip broken links, decoy inputs and oversiz
   ]);
   const result = cli(['audit', directory, '--format', 'json']);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), graph);
+  const { coverageLedger: excludedLedger, ...excludedGraph } = JSON.parse(result.stdout);
+  assert.ok(Array.isArray(excludedLedger?.gaps));
+  assert.deepEqual(excludedGraph, graph);
 
   writeFileSync(join(directory, 'build', 'custom.rules'), source);
   writeFileSync(join(directory, 'firebase.json'), JSON.stringify({ firestore: { rules: 'build/custom.rules' } }));
@@ -502,7 +504,9 @@ test('explicit scan roots inside excluded directories still analyze their own in
     assert.equal(graph.limitations.some(note => note.startsWith('Excluded generated,')), false);
     const result = cli(['audit', scanRoot, '--format', 'json']);
     assert.equal(result.status, 1, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), graph);
+    const { coverageLedger: subLedger, ...subGraph } = JSON.parse(result.stdout);
+    assert.ok(Array.isArray(subLedger?.gaps));
+    assert.deepEqual(subGraph, graph);
   }
 });
 
@@ -531,7 +535,9 @@ test('intra-repository non-input and Flutter directory links preserve canonical 
   }
   const result = cli(['audit', directory, '--format', 'json']);
   assert.equal(result.status, 1, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), graph);
+  const { coverageLedger: canonicalLedger, ...canonicalGraph } = JSON.parse(result.stdout);
+  assert.ok(Array.isArray(canonicalLedger?.gaps));
+  assert.deepEqual(canonicalGraph, graph);
 });
 
 test('symlinked security input filenames always fail closed even for regular intra-root targets', (t) => {

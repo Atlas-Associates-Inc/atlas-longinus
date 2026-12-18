@@ -17,6 +17,8 @@ import {
   computeUpdateDelta,
   formatUpdateReportTable,
   runUpdatePreflight,
+  scanCoverageLedgerForDirectory,
+  type CoverageGapLedger,
   type UpdatePreflightReport,
 } from './shield/update-preflight.ts';
 import { SUPPORTED_LANGUAGES } from './types.ts';
@@ -276,10 +278,22 @@ export async function main(args: string[]): Promise<number> {
       updateReport = undefined;
     }
   }
-  const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang)
-    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport })
-    : JSON.stringify(JSON.parse(redactSecrets(JSON.stringify(values.format === 'sarif' ? toSarif(graph, version, prover, remediations)
-      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
+  let coverageLedger: CoverageGapLedger | undefined =
+    updateReport?.coverageLedger ?? shieldReport?.coverageLedger;
+  if (!coverageLedger && !incomplete) {
+    try {
+      coverageLedger = scanCoverageLedgerForDirectory(
+        realDir,
+        selfRoot && realDir === selfRoot ? { excludeTopDirs: new Set(['test', 'fixtures']) } : undefined,
+      );
+    } catch {
+      coverageLedger = undefined;
+    }
+  }
+  const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang, coverageLedger)
+    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport, coverageLedger })
+    : JSON.stringify(JSON.parse(redactSecrets(JSON.stringify(values.format === 'sarif' ? toSarif(graph, version, prover, remediations, coverageLedger)
+      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(coverageLedger ? { coverageLedger } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
   process.stdout.write(values.format === 'table' || values.format === 'blueprint' ? redactSecrets(report) : report);
   if (incomplete || prover?.status === 'ERROR') return 2;
   return prover?.status === 'BLOCKER' || meetsThreshold(graph, values['fail-on'] as Severity) ? 1 : 0;

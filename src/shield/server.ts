@@ -563,7 +563,7 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
         </h2>
         <p class="tech-bento-desc" id="tech-bento-desc">クラウド、バックエンド、フロントエンド、言語、フレームワーク、ロックファイルを単一カタログ（SSOT）から自動描写。監査対象で検出された技術はシアン枠でハイライトされます。</p>
         <div class="tech-bento-filters" id="tech-category-filters" role="group" aria-label="技術カテゴリフィルタ"></div>
-        <p class="tech-bento-footnote" id="tech-bento-footnote">SSOT AUTO-SYNCED REGISTRY &middot; ZERO EXTERNAL CDN &middot; OFFICIAL VECTOR MARKS</p>
+        <p class="tech-bento-footnote" id="tech-bento-footnote">SIMPLE ICONS (CC0) &amp; STACK VECTOR MARKS &middot; ZERO EXTERNAL CDN</p>
       </div>
       <div class="tech-bento-visual">
         <div class="tech-bento-grid" id="tech-bento-grid"></div>

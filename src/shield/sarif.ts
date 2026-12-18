@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { CoverageGapLedger } from './coverage-ledger.ts';
 import { redactSecrets } from './redactor.ts';
 import type {
   AuditReport,
@@ -9,9 +10,9 @@ import type {
 
 const SHIELD_TOOL_VERSION: string = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.10.0';
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.11.0';
   } catch {
-    return '0.10.0';
+    return '0.11.0';
   }
 })();
 const SHIELD_INFORMATION_URI = 'https://github.com/Atlas-Associates-Inc/atlas-longinus';
@@ -42,7 +43,15 @@ export interface SarifLog {
     invocations: Array<{
       executionSuccessful: boolean;
       endTimeUtc: string;
+      toolExecutionNotifications?: Array<{
+        descriptor: { id: string };
+        level: 'note';
+        message: { text: string };
+      }>;
     }>;
+    properties?: {
+      coverageLedger?: CoverageGapLedger;
+    };
     results: Array<{
       ruleId: string;
       ruleIndex: number;
@@ -197,6 +206,17 @@ export function buildSarifReport(report: AuditReport): SarifLog {
     };
   });
 
+  const toolExecutionNotifications = (report.coverageLedger?.gaps ?? []).map((gap) => {
+    const sampleNote = gap.samplePaths.length > 0 ? ` (${gap.samplePaths.join(', ')})` : '';
+    return {
+      descriptor: { id: `LNG-COV-${gap.category.toUpperCase()}` },
+      level: 'note' as const,
+      message: {
+        text: redactSecrets(`[${gap.category}] ${gap.labelEn}${sampleNote} | Action: ${gap.actionEn}`).redactedText,
+      },
+    };
+  });
+
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
@@ -214,9 +234,11 @@ export function buildSarifReport(report: AuditReport): SarifLog {
           {
             executionSuccessful: true,
             endTimeUtc: report.auditedAt,
+            ...(toolExecutionNotifications.length > 0 ? { toolExecutionNotifications } : {}),
           },
         ],
         results,
+        ...(report.coverageLedger ? { properties: { coverageLedger: report.coverageLedger } } : {}),
       },
     ],
   };

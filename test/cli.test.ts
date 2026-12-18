@@ -19,9 +19,11 @@ import {
   buildLonginusSlashSkill,
   checkCanonicalRepoFreshness,
   computeUpdateDelta,
+  parseLockfilesForOsv,
   runUpdatePreflight,
   type UpdatePreflightReport,
 } from '../src/shield/update-preflight.ts';
+import { buildStacksFromRelativePaths } from '../src/shield/coverage-ledger.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vulnerable = join(root, 'fixtures/vulnerable-enterprise');
@@ -773,6 +775,436 @@ test('v0.10.0 update engine, SemVer constraint solver, Before/After delta, everg
     );
     assert.equal(longinusWithUpdate.status, 0, longinusWithUpdate.stderr);
     assert.match(longinusWithUpdate.stdout, /\/update 依存・フレームワーク最適化サマリ/);
+    assert.match(longinusWithUpdate.stdout, /未監査・限界の誠実開示/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.0 T1/T6/T7/T9: Maven/NuGet OSV, JVM vs Flutter disambiguation, pnpm v5, yarn Berry workspace exclusion, and unlocked manifests', async () => {
+  const workUnlocked = mkdtempSync(join(tmpdir(), 'atlas-v011-jvm-unlocked-'));
+  try {
+    mkdirSync(join(workUnlocked, 'java'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'dotnet'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'pnpm5'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'berry'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'misc'), { recursive: true });
+
+    // T1 & T9: pom.xml (property + unresolved prop), standalone build.gradle, app.csproj without lockfiles
+    writeFileSync(
+      join(workUnlocked, 'java', 'pom.xml'),
+      `<project>
+        <properties><log4j.version>2.14.1</log4j.version></properties>
+        <dependencies>
+          <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>\${log4j.version}</version></dependency>
+          <dependency><groupId>com.example</groupId><artifactId>ext-lib</artifactId><version>\${external.prop}</version></dependency>
+        </dependencies>
+      </project>\n`,
+    );
+    writeFileSync(
+      join(workUnlocked, 'java', 'build.gradle'),
+      `dependencies {\n  implementation "org.apache.logging.log4j:log4j-core:2.14.1"\n}\n`,
+    );
+    writeFileSync(
+      join(workUnlocked, 'dotnet', 'app.csproj'),
+      `<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="12.0.1" /></ItemGroup></Project>\n`,
+    );
+    // T6: pnpm v5 lockfile (plain, scoped, and peer-suffixed)
+    writeFileSync(
+      join(workUnlocked, 'pnpm5', 'pnpm-lock.yaml'),
+      [
+        'lockfileVersion: 5.4',
+        'packages:',
+        '  /lodash/4.17.20:',
+        '    resolution: {integrity: sha512-x}',
+        '  /@babel/core/7.23.0:',
+        '    resolution: {integrity: sha512-y}',
+        '  /react-dom/18.2.0_react@18.2.0:',
+        '    resolution: {integrity: sha512-z}',
+      ].join('\n'),
+    );
+    // T7: yarn Berry workspace noise + real package
+    writeFileSync(
+      join(workUnlocked, 'berry', 'yarn.lock'),
+      [
+        '__metadata:',
+        '  version: 8',
+        '',
+        '"app@workspace:.":',
+        '  version: 0.0.0-use.local',
+        '  resolution: "app@workspace:."',
+        '',
+        '"localpkg@link:./local":',
+        '  version: 1.0.0',
+        '',
+        '"lodash@npm:^4.17.20":',
+        '  version: 4.17.20',
+      ].join('\n'),
+    );
+    // T4: unclassified .nim + deep-audited .html/.sh + exempt .md/.png
+    writeFileSync(join(workUnlocked, 'misc', 'algo.nim'), 'echo "hi"\n');
+    writeFileSync(join(workUnlocked, 'misc', 'page.html'), '<p>ok</p>\n');
+    writeFileSync(join(workUnlocked, 'misc', 'deploy.sh'), '#!/bin/sh\necho ok\n');
+    writeFileSync(join(workUnlocked, 'misc', 'README.md'), '# ignore\n');
+    writeFileSync(join(workUnlocked, 'misc', 'logo.png'), Buffer.from([137, 80, 78, 71]));
+
+    const report = await runUpdatePreflight(workUnlocked, { live: false });
+
+    // Standalone build.gradle MUST NOT classify under flutter-dart
+    assert.equal(report.detectedStacks['flutter-dart'], undefined, 'Standalone build.gradle must not trigger flutter-dart');
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('java/build.gradle'));
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('java/pom.xml'));
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('dotnet/app.csproj'));
+
+    // T6 + T7: 3 pnpm v5 + 1 yarn Berry lodash = 4 npm packages (no 'app' workspace noise)
+    assert.equal(report.osvAudit.byEcosystem['npm'], 4, `Expected 4 npm packages, got ${report.osvAudit.byEcosystem['npm']}`);
+    const parsedPkgs = parseLockfilesForOsv(workUnlocked, buildStacksFromRelativePaths([
+      'pnpm5/pnpm-lock.yaml',
+      'berry/yarn.lock',
+      'java/pom.xml',
+      'dotnet/app.csproj',
+    ]));
+    assert.equal(parsedPkgs.some((p) => p.name === 'app' || p.name === 'localpkg'), false, 'Must exclude @workspace: and @link:');
+    assert.ok(parsedPkgs.some((p) => p.ecosystem === 'Maven' && p.name === 'org.apache.logging.log4j:log4j-core' && p.version === '2.14.1'));
+    assert.equal(parsedPkgs.some((p) => p.name === 'com.example:ext-lib'), false, 'Unresolved property must not enter OSV');
+    assert.ok(parsedPkgs.some((p) => p.ecosystem === 'NuGet' && p.name === 'Newtonsoft.Json' && p.version === '12.0.1'));
+
+    // T1 & T4: unlocked-manifest lists pom.xml, build.gradle, app.csproj; unclassified lists .nim only (not .md/.png)
+    const unlocked = report.coverageLedger.gaps.find((g) => g.category === 'unlocked-manifest');
+    assert.ok(unlocked?.samplePaths.includes('java/pom.xml'));
+    assert.ok(unlocked?.samplePaths.includes('java/build.gradle'));
+    assert.ok(unlocked?.samplePaths.includes('dotnet/app.csproj'));
+
+    const unclassified = report.coverageLedger.gaps.find((g) => g.category === 'unclassified');
+    assert.ok(unclassified, 'Must report unclassified .nim file');
+    assert.ok(unclassified.samplePaths.includes('misc/algo.nim'));
+    assert.equal(unclassified.samplePaths.some((p) => p.endsWith('.md') || p.endsWith('.png')), false);
+    assert.ok(report.coverageLedger.deepAuditedFileCount >= 2, 'Expected .html and .sh counted as deep-audited');
+  } finally {
+    rmSync(workUnlocked, { recursive: true, force: true });
+  }
+
+  // T9 locked counterpart: gradle.lockfile + packages.lock.json satisfy lockfile requirement
+  const workLocked = mkdtempSync(join(tmpdir(), 'atlas-v011-jvm-locked-'));
+  try {
+    writeFileSync(
+      join(workLocked, 'gradle.lockfile'),
+      '# Gradle dependency locking\ncom.google.guava:guava:32.1.3-jre=compileClasspath\nempty=\n',
+    );
+    writeFileSync(
+      join(workLocked, 'packages.lock.json'),
+      JSON.stringify({
+        version: 1,
+        dependencies: {
+          'net8.0': {
+            'Serilog': { type: 'Direct', resolved: '3.1.1' },
+          },
+        },
+      }),
+    );
+    const reportLocked = await runUpdatePreflight(workLocked, { live: false });
+    assert.equal(reportLocked.osvAudit.byEcosystem['Maven'], 1);
+    assert.equal(reportLocked.osvAudit.byEcosystem['NuGet'], 1);
+    assert.equal(reportLocked.coverageLedger.gaps.some((g) => g.category === 'unlocked-manifest'), false);
+  } finally {
+    rmSync(workLocked, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.0 T2: coverageLedger is emitted across both CLIs and all formats (table, json, sarif, blueprint, prompt) without --with-update', () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v011-cli-ledger-'));
+  try {
+    writeFileSync(join(work, 'Legacy.java'), 'public class Legacy {}\n');
+    writeFileSync(join(work, 'helper.nim'), 'echo 1\n');
+    writeFileSync(join(work, 'index.html'), '<script>document.write(location.hash)</script>\n');
+
+    // atlas-sovereign audit --format json | table | sarif | blueprint
+    const atlasJson = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'json'], { encoding: 'utf8' });
+    assert.equal(atlasJson.status, 0);
+    const parsedAtlasJson = JSON.parse(atlasJson.stdout);
+    assert.ok(parsedAtlasJson.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'partial-language'));
+    assert.ok(parsedAtlasJson.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'unclassified'));
+
+    const atlasTable = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'table', '--lang', 'ja'], { encoding: 'utf8' });
+    assert.equal(atlasTable.status, 0);
+    assert.match(atlasTable.stdout, /未監査・限界開示/);
+    assert.match(atlasTable.stdout, /Legacy\.java/);
+
+    const atlasSarif = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'sarif'], { encoding: 'utf8' });
+    assert.equal(atlasSarif.status, 0);
+    const parsedAtlasSarif = JSON.parse(atlasSarif.stdout);
+    assert.ok(parsedAtlasSarif.runs[0].invocations?.[0]?.toolExecutionNotifications?.length >= 2);
+    assert.ok(parsedAtlasSarif.runs[0].properties?.coverageLedger);
+
+    const atlasBlueprint = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'blueprint'], { encoding: 'utf8' });
+    assert.equal(atlasBlueprint.status, 0);
+    assert.match(atlasBlueprint.stdout, /Unaudited & Static-Scope Disclosure/);
+
+    // bin/longinus.mjs --audit | --sarif | --blueprint (NO --with-update) | --emit-prompt
+    const lngAudit = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--audit', work, '--deterministic', '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(lngAudit.status, 2, 'DOM XSS high finding still triggers --fail-on high');
+    const parsedLngAudit = JSON.parse(lngAudit.stdout);
+    assert.ok(parsedLngAudit.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'unclassified'));
+
+    const lngSarif = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--sarif', work], { encoding: 'utf8' });
+    assert.equal(lngSarif.status, 0);
+    const parsedLngSarif = JSON.parse(lngSarif.stdout);
+    assert.ok(parsedLngSarif.runs[0].invocations?.[0]?.toolExecutionNotifications?.some((n: { descriptor: { id: string } }) => n.descriptor.id === 'LNG-COV-PARTIAL-LANGUAGE'));
+    assert.ok(parsedLngSarif.runs[0].properties?.coverageLedger);
+
+    const lngBlueprint = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), work, '--blueprint', '--lang', 'ja'], { encoding: 'utf8' });
+    assert.equal(lngBlueprint.status, 0);
+    assert.match(lngBlueprint.stdout, /未監査・限界の誠実開示/);
+
+    const lngPrompt = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--emit-prompt', work], { encoding: 'utf8' });
+    assert.equal(lngPrompt.status, 0);
+    assert.match(lngPrompt.stdout, /Coverage Boundaries/);
+
+    // Ensure fixture CI exit codes remain unchanged
+    const hardenedExit = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', hardened, '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(hardenedExit.status, 0);
+    const vulnExit = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnerable, '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(vulnExit.status, 1);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.0 parses pnpm/yarn/bun/deno/pinned-pip lockfiles, SwiftPM Package.resolved, and discloses coverage gaps', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v011-gaps-'));
+  try {
+    mkdirSync(join(work, 'sub-yarn'), { recursive: true });
+    mkdirSync(join(work, 'sub-bun'), { recursive: true });
+    mkdirSync(join(work, 'sub-deno'), { recursive: true });
+    writeFileSync(
+      join(work, 'pnpm-lock.yaml'),
+      "lockfileVersion: '9.0'\npackages:\n  'next@16.0.0':\n    resolution: {}\n  '/@scope/pkg@1.2.3(react@19.0.0)':\n    resolution: {}\n",
+    );
+    writeFileSync(
+      join(work, 'sub-yarn', 'yarn.lock'),
+      'lodash@^4.17.15:\n  version "4.17.21"\n\n"@remix-run/router@npm:^1.0.0":\n  version: 1.19.1\n',
+    );
+    writeFileSync(
+      join(work, 'sub-bun', 'bun.lock'),
+      '// bun JSONC comment\n{"lockfileVersion": 1, "packages": {"zod": ["zod@3.24.0", "", {}, ""], "@trpc/server": ["@trpc/server@11.0.0", "", {}, ""],}}\n',
+    );
+    writeFileSync(
+      join(work, 'sub-deno', 'deno.lock'),
+      JSON.stringify({ version: '4', npm: { packages: { 'hono@4.6.0': {}, '@std/path@1.0.8_foo': {} } } }),
+    );
+    writeFileSync(join(work, 'requirements.txt'), 'fastapi==0.115.0\nuvicorn>=0.30.0\n');
+    writeFileSync(
+      join(work, 'Package.resolved'),
+      JSON.stringify({
+        pins: [{ identity: 'swift-crypto', location: 'https://github.com/apple/swift-crypto.git', state: { version: '3.10.0' } }],
+      }),
+    );
+    writeFileSync(join(work, 'Legacy.cs'), 'public class Legacy {}\n');
+    writeFileSync(join(work, 'Cargo.toml'), '[package]\nname="app"\nversion="0.1.0"\n[dependencies]\naxum = "0.8"\n');
+
+    const report = await runUpdatePreflight(work, { live: false });
+    assert.equal(report.osvAudit.byEcosystem['npm'], 8, `Expected 8 npm packages across pnpm/yarn/bun/deno, got ${report.osvAudit.byEcosystem['npm']}`);
+    assert.equal(report.osvAudit.byEcosystem['PyPI'], 1, 'Expected pinned fastapi==0.115.0');
+    assert.ok(report.detectedFrameworks.includes('FastAPI'));
+    assert.ok(report.detectedFrameworks.includes('Swift / SwiftPM'));
+    assert.ok(report.detectedFrameworks.includes('Rust (Axum/Actix/Tokio)'));
+    assert.ok(report.gitPins.some((p) => p.ecosystem === 'swift-pm' && p.package === 'swift-crypto'));
+
+    const gapCategories = new Set(report.coverageLedger.gaps.map((g) => g.category));
+    assert.ok(gapCategories.has('partial-language'), 'Must report partial C# coverage');
+    assert.ok(gapCategories.has('unlocked-manifest'), 'Must report Cargo.toml without Cargo.lock & unpinned uvicorn>=0.30.0');
+    assert.ok(gapCategories.has('static-boundary'), 'Must disclose offline OSV skip & runtime boundaries');
+    const partialGap = report.coverageLedger.gaps.find((g) => g.category === 'partial-language');
+    assert.ok(partialGap?.samplePaths.includes('Legacy.cs'));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.0 T1/T6/T7/T9: Maven/NuGet OSV, JVM vs Flutter disambiguation, pnpm v5, yarn Berry workspace exclusion, and unlocked manifests', async () => {
+  const workUnlocked = mkdtempSync(join(tmpdir(), 'atlas-v011-jvm-unlocked-'));
+  try {
+    mkdirSync(join(workUnlocked, 'java'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'dotnet'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'pnpm5'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'berry'), { recursive: true });
+    mkdirSync(join(workUnlocked, 'misc'), { recursive: true });
+
+    // T1 & T9: pom.xml (property + unresolved prop), standalone build.gradle, app.csproj without lockfiles
+    writeFileSync(
+      join(workUnlocked, 'java', 'pom.xml'),
+      `<project>
+        <properties><log4j.version>2.14.1</log4j.version></properties>
+        <dependencies>
+          <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>\${log4j.version}</version></dependency>
+          <dependency><groupId>com.example</groupId><artifactId>ext-lib</artifactId><version>\${external.prop}</version></dependency>
+        </dependencies>
+      </project>\n`,
+    );
+    writeFileSync(
+      join(workUnlocked, 'java', 'build.gradle'),
+      `dependencies {\n  implementation "org.apache.logging.log4j:log4j-core:2.14.1"\n}\n`,
+    );
+    writeFileSync(
+      join(workUnlocked, 'dotnet', 'app.csproj'),
+      `<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="12.0.1" /></ItemGroup></Project>\n`,
+    );
+    // T6: pnpm v5 lockfile (plain, scoped, and peer-suffixed)
+    writeFileSync(
+      join(workUnlocked, 'pnpm5', 'pnpm-lock.yaml'),
+      [
+        'lockfileVersion: 5.4',
+        'packages:',
+        '  /lodash/4.17.20:',
+        '    resolution: {integrity: sha512-x}',
+        '  /@babel/core/7.23.0:',
+        '    resolution: {integrity: sha512-y}',
+        '  /react-dom/18.2.0_react@18.2.0:',
+        '    resolution: {integrity: sha512-z}',
+      ].join('\n'),
+    );
+    // T7: yarn Berry workspace noise + real package
+    writeFileSync(
+      join(workUnlocked, 'berry', 'yarn.lock'),
+      [
+        '__metadata:',
+        '  version: 8',
+        '',
+        '"app@workspace:.":',
+        '  version: 0.0.0-use.local',
+        '  resolution: "app@workspace:."',
+        '',
+        '"localpkg@link:./local":',
+        '  version: 1.0.0',
+        '',
+        '"lodash@npm:^4.17.20":',
+        '  version: 4.17.20',
+      ].join('\n'),
+    );
+    // T4: unclassified .nim + deep-audited .html/.sh + exempt .md/.png
+    writeFileSync(join(workUnlocked, 'misc', 'algo.nim'), 'echo "hi"\n');
+    writeFileSync(join(workUnlocked, 'misc', 'page.html'), '<p>ok</p>\n');
+    writeFileSync(join(workUnlocked, 'misc', 'deploy.sh'), '#!/bin/sh\necho ok\n');
+    writeFileSync(join(workUnlocked, 'misc', 'README.md'), '# ignore\n');
+    writeFileSync(join(workUnlocked, 'misc', 'logo.png'), Buffer.from([137, 80, 78, 71]));
+
+    const report = await runUpdatePreflight(workUnlocked, { live: false });
+
+    // Standalone build.gradle MUST NOT classify under flutter-dart
+    assert.equal(report.detectedStacks['flutter-dart'], undefined, 'Standalone build.gradle must not trigger flutter-dart');
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('java/build.gradle'));
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('java/pom.xml'));
+    assert.ok((report.detectedStacks['jvm-dotnet'] ?? []).includes('dotnet/app.csproj'));
+
+    // T6 + T7: 3 pnpm v5 + 1 yarn Berry lodash = 4 npm packages (no 'app' workspace noise)
+    assert.equal(report.osvAudit.byEcosystem['npm'], 4, `Expected 4 npm packages, got ${report.osvAudit.byEcosystem['npm']}`);
+    const parsedPkgs = parseLockfilesForOsv(workUnlocked, buildStacksFromRelativePaths([
+      'pnpm5/pnpm-lock.yaml',
+      'berry/yarn.lock',
+      'java/pom.xml',
+      'dotnet/app.csproj',
+    ]));
+    assert.equal(parsedPkgs.some((p) => p.name === 'app' || p.name === 'localpkg'), false, 'Must exclude @workspace: and @link:');
+    assert.ok(parsedPkgs.some((p) => p.ecosystem === 'Maven' && p.name === 'org.apache.logging.log4j:log4j-core' && p.version === '2.14.1'));
+    assert.equal(parsedPkgs.some((p) => p.name === 'com.example:ext-lib'), false, 'Unresolved property must not enter OSV');
+    assert.ok(parsedPkgs.some((p) => p.ecosystem === 'NuGet' && p.name === 'Newtonsoft.Json' && p.version === '12.0.1'));
+
+    // T1 & T4: unlocked-manifest lists pom.xml, build.gradle, app.csproj; unclassified lists .nim only (not .md/.png)
+    const unlocked = report.coverageLedger.gaps.find((g) => g.category === 'unlocked-manifest');
+    assert.ok(unlocked?.samplePaths.includes('java/pom.xml'));
+    assert.ok(unlocked?.samplePaths.includes('java/build.gradle'));
+    assert.ok(unlocked?.samplePaths.includes('dotnet/app.csproj'));
+
+    const unclassified = report.coverageLedger.gaps.find((g) => g.category === 'unclassified');
+    assert.ok(unclassified, 'Must report unclassified .nim file');
+    assert.ok(unclassified.samplePaths.includes('misc/algo.nim'));
+    assert.equal(unclassified.samplePaths.some((p) => p.endsWith('.md') || p.endsWith('.png')), false);
+    assert.ok(report.coverageLedger.deepAuditedFileCount >= 2, 'Expected .html and .sh counted as deep-audited');
+  } finally {
+    rmSync(workUnlocked, { recursive: true, force: true });
+  }
+
+  // T9 locked counterpart: gradle.lockfile + packages.lock.json satisfy lockfile requirement
+  const workLocked = mkdtempSync(join(tmpdir(), 'atlas-v011-jvm-locked-'));
+  try {
+    writeFileSync(
+      join(workLocked, 'gradle.lockfile'),
+      '# Gradle dependency locking\ncom.google.guava:guava:32.1.3-jre=compileClasspath\nempty=\n',
+    );
+    writeFileSync(
+      join(workLocked, 'packages.lock.json'),
+      JSON.stringify({
+        version: 1,
+        dependencies: {
+          'net8.0': {
+            'Serilog': { type: 'Direct', resolved: '3.1.1' },
+          },
+        },
+      }),
+    );
+    const reportLocked = await runUpdatePreflight(workLocked, { live: false });
+    assert.equal(reportLocked.osvAudit.byEcosystem['Maven'], 1);
+    assert.equal(reportLocked.osvAudit.byEcosystem['NuGet'], 1);
+    assert.equal(reportLocked.coverageLedger.gaps.some((g) => g.category === 'unlocked-manifest'), false);
+  } finally {
+    rmSync(workLocked, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.0 T2: coverageLedger is emitted across both CLIs and all formats (table, json, sarif, blueprint, prompt) without --with-update', () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v011-cli-ledger-'));
+  try {
+    writeFileSync(join(work, 'Legacy.java'), 'public class Legacy {}\n');
+    writeFileSync(join(work, 'helper.nim'), 'echo 1\n');
+    writeFileSync(join(work, 'index.html'), '<script>document.write(location.hash)</script>\n');
+
+    // atlas-sovereign audit --format json | table | sarif | blueprint
+    const atlasJson = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'json'], { encoding: 'utf8' });
+    assert.equal(atlasJson.status, 0);
+    const parsedAtlasJson = JSON.parse(atlasJson.stdout);
+    assert.ok(parsedAtlasJson.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'partial-language'));
+    assert.ok(parsedAtlasJson.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'unclassified'));
+
+    const atlasTable = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'table', '--lang', 'ja'], { encoding: 'utf8' });
+    assert.equal(atlasTable.status, 0);
+    assert.match(atlasTable.stdout, /未監査・限界開示/);
+    assert.match(atlasTable.stdout, /Legacy\.java/);
+
+    const atlasSarif = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'sarif'], { encoding: 'utf8' });
+    assert.equal(atlasSarif.status, 0);
+    const parsedAtlasSarif = JSON.parse(atlasSarif.stdout);
+    assert.ok(parsedAtlasSarif.runs[0].invocations?.[0]?.toolExecutionNotifications?.length >= 2);
+    assert.ok(parsedAtlasSarif.runs[0].properties?.coverageLedger);
+
+    const atlasBlueprint = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', work, '--format', 'blueprint'], { encoding: 'utf8' });
+    assert.equal(atlasBlueprint.status, 0);
+    assert.match(atlasBlueprint.stdout, /Unaudited & Static-Scope Disclosure/);
+
+    // bin/longinus.mjs --audit | --sarif | --blueprint (NO --with-update) | --emit-prompt
+    const lngAudit = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--audit', work, '--deterministic', '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(lngAudit.status, 2, 'DOM XSS high finding still triggers --fail-on high');
+    const parsedLngAudit = JSON.parse(lngAudit.stdout);
+    assert.ok(parsedLngAudit.coverageLedger?.gaps.some((g: { category: string }) => g.category === 'unclassified'));
+
+    const lngSarif = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--sarif', work], { encoding: 'utf8' });
+    assert.equal(lngSarif.status, 0);
+    const parsedLngSarif = JSON.parse(lngSarif.stdout);
+    assert.ok(parsedLngSarif.runs[0].invocations?.[0]?.toolExecutionNotifications?.some((n: { descriptor: { id: string } }) => n.descriptor.id === 'LNG-COV-PARTIAL-LANGUAGE'));
+    assert.ok(parsedLngSarif.runs[0].properties?.coverageLedger);
+
+    const lngBlueprint = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), work, '--blueprint', '--lang', 'ja'], { encoding: 'utf8' });
+    assert.equal(lngBlueprint.status, 0);
+    assert.match(lngBlueprint.stdout, /未監査・限界の誠実開示/);
+
+    const lngPrompt = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--emit-prompt', work], { encoding: 'utf8' });
+    assert.equal(lngPrompt.status, 0);
+    assert.match(lngPrompt.stdout, /Coverage Boundaries/);
+
+    // Ensure fixture CI exit codes remain unchanged
+    const hardenedExit = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', hardened, '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(hardenedExit.status, 0);
+    const vulnExit = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnerable, '--fail-on', 'high'], { encoding: 'utf8' });
+    assert.equal(vulnExit.status, 1);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

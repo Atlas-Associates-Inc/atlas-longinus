@@ -131,6 +131,14 @@ export interface SarifLog {
       partialFingerprints: { primaryLocationLineHash: string };
       properties: { severity: Severity; findingId: string };
     }>;
+    invocations?: Array<{
+      executionSuccessful: boolean;
+      toolExecutionNotifications?: Array<{
+        descriptor: { id: string };
+        level: 'note';
+        message: { text: string };
+      }>;
+    }>;
     properties?: Record<string, unknown>;
   }>;
 }

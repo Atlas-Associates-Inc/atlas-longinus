@@ -1,5 +1,6 @@
 import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, ReportLanguage, Severity } from '../types.ts';
 import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
+import type { CoverageGapLedger } from '../shield/coverage-ledger.ts';
 import type { UpdatePreflightReport } from '../shield/update-preflight.ts';
 import {
   executeZeroDiskMemoryAttestation,
@@ -10,6 +11,7 @@ import { redactSecrets } from '../airlock/sanitizer.ts';
 export interface BlueprintFormatOptions {
   shieldReport?: AuditReport;
   updateReport?: UpdatePreflightReport;
+  coverageLedger?: CoverageGapLedger;
 }
 
 export interface ConsultingWorkItem {
@@ -323,7 +325,13 @@ function localizeRemediationJa(text: string): string {
   return REMEDIATION_JA[clean] ?? clean;
 }
 
-export function formatTable(graph: GraphResult, prover?: DualProverVerdict, remediations: Remediation[] = [], lang: ReportLanguage = 'en'): string {
+export function formatTable(
+  graph: GraphResult,
+  prover?: DualProverVerdict,
+  remediations: Remediation[] = [],
+  lang: ReportLanguage = 'en',
+  coverageLedger?: CoverageGapLedger,
+): string {
   if (lang === 'ja') {
     const lines = ['LONGINUS', '重大度    場所      検出内容'];
     for (const finding of graph.findings) {
@@ -335,6 +343,13 @@ export function formatTable(graph: GraphResult, prover?: DualProverVerdict, reme
     if (!graph.findings.length) lines.push('解析対象の入力で指摘は検出されませんでした（指摘なし・安全性の完全な保証ではありません）。');
     for (const path of graph.paths) lines.push(`攻撃経路 ${path.severity.toUpperCase()} (${path.confidence === 'confirmed' ? '確定' : '潜在'}): ${localizePathJa(path.description)}`);
     for (const limitation of graph.limitations) lines.push(`制約事項: ${localizeLimitationJa(limitation)}`);
+    if (coverageLedger && coverageLedger.gaps.length > 0) {
+      lines.push(`未監査・限界開示: 深層SAST対象 ${coverageLedger.deepAuditedFileCount} 件 / ロックファイル索引 ${coverageLedger.lockedPackagesIndexed} パッケージ`);
+      for (const gap of coverageLedger.gaps) {
+        const sampleNote = gap.samplePaths.length > 0 ? ` (${gap.samplePaths.map(displayText).join(', ')})` : '';
+        lines.push(`  未監査・限界開示 [${gap.category}]: ${displayText(gap.labelJa)}${sampleNote}`);
+      }
+    }
     if (prover) {
       lines.push(`Prover判定 ${prover.mode}: ${prover.status}`);
       for (const [lane, verdict] of Object.entries(prover.lanes)) lines.push(`  ${lane}: ${verdict.status} — ${displayText(verdict.rationale)}`);
@@ -353,6 +368,13 @@ export function formatTable(graph: GraphResult, prover?: DualProverVerdict, reme
   if (!graph.findings.length) lines.push('No findings in the analyzed inputs; this is not a completeness guarantee.');
   for (const path of graph.paths) lines.push(`PATH ${path.severity.toUpperCase()} (${path.confidence}): ${displayText(path.description)}`);
   for (const limitation of graph.limitations) lines.push(`LIMITATION: ${displayText(limitation)}`);
+  if (coverageLedger && coverageLedger.gaps.length > 0) {
+    lines.push(`COVERAGE BOUNDARY: Deep SAST source files=${coverageLedger.deepAuditedFileCount}, Locked packages indexed=${coverageLedger.lockedPackagesIndexed}`);
+    for (const gap of coverageLedger.gaps) {
+      const sampleNote = gap.samplePaths.length > 0 ? ` (${gap.samplePaths.map(displayText).join(', ')})` : '';
+      lines.push(`  COVERAGE BOUNDARY [${gap.category}]: ${displayText(gap.labelEn)}${sampleNote}`);
+    }
+  }
   if (prover) {
     lines.push(`PROVER ${prover.mode}: ${prover.status}`);
     for (const [lane, verdict] of Object.entries(prover.lanes)) lines.push(`  ${lane}: ${verdict.status} — ${displayText(verdict.rationale)}`);
@@ -1369,6 +1391,17 @@ export function formatBlueprint(
             `- **📦 /update 依存・フレームワーク最適化サマリ**: 検出スタック \`${Object.keys(options.updateReport.detectedStacks).join(', ') || 'none'}\` · フレームワーク \`${options.updateReport.detectedFrameworks.join(', ') || 'generic'}\` · OSV走査 ${options.updateReport.osvAudit.scannedPackages} 件（Tier A 安全掃除候補 ${options.updateReport.cleanup.safeAutoDelete.length} 件 / Tier B 要確認キャッシュ ${options.updateReport.cleanup.reclaimableCaches.length} 件）`,
           ]
         : []),
+      ...(() => {
+        const ledger = options.updateReport?.coverageLedger ?? options.shieldReport?.coverageLedger ?? options.coverageLedger;
+        if (!ledger) return [];
+        return [
+          `- **🔍 未監査・限界の誠実開示 (Coverage Gaps — 深層SAST ${ledger.deepAuditedFileCount} 件 / 索引済み ${ledger.lockedPackagesIndexed} パッケージ)**:`,
+          ...ledger.gaps.map((g) => {
+            const s = g.samplePaths.length > 0 ? ` (${g.samplePaths.join(', ')})` : '';
+            return `  - ⚠️ **[${g.category}]** ${g.labelJa}${s} → 推奨: ${g.actionJa}`;
+          }),
+        ];
+      })(),
       `- **Redacted Sprint Intake Summary**: \`${intakeSummary}\``,
       '',
       '## 8. 米国国防総省規格 DoD 5220.22-M 消去＆ECDSA P-256 暗号署名入りデータ破棄証明書',
@@ -1510,6 +1543,17 @@ export function formatBlueprint(
           `- **/update Dependency & Cleanup Preflight**: Stacks \`${Object.keys(options.updateReport.detectedStacks).join(', ') || 'none'}\` · Frameworks \`${options.updateReport.detectedFrameworks.join(', ') || 'generic'}\` · ${options.updateReport.osvAudit.scannedPackages} locked packages indexed (Tier A temp ${options.updateReport.cleanup.safeAutoDelete.length} / Tier B caches ${options.updateReport.cleanup.reclaimableCaches.length})`,
         ]
       : []),
+    ...(() => {
+      const ledger = options.updateReport?.coverageLedger ?? options.shieldReport?.coverageLedger ?? options.coverageLedger;
+      if (!ledger) return [];
+      return [
+        `- **Unaudited & Static-Scope Disclosure (${ledger.deepAuditedFileCount} deep SAST source files · ${ledger.lockedPackagesIndexed} locked packages indexed)**:`,
+        ...ledger.gaps.map((g) => {
+          const s = g.samplePaths.length > 0 ? ` (${g.samplePaths.join(', ')})` : '';
+          return `  - [${g.category}] ${g.labelEn}${s} -> Action: ${g.actionEn}`;
+        }),
+      ];
+    })(),
     `- **Redacted Sprint Intake Summary**: \`${intakeSummary}\``,
     '',
     '## 8. DoD 5220.22-M 3-Pass Sanitization & ECDSA P-256 Signed Certificate of Data Destruction',

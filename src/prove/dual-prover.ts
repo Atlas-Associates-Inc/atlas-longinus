@@ -249,7 +249,7 @@ async function googleRest(
   let endpoint: URL;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'User-Agent': 'Atlas-Sovereign-Prover/0.10',
+    'User-Agent': 'Atlas-Sovereign-Prover/0.11',
     'Cache-Control': 'no-store',
   };
   if (backend === 'interactions') {

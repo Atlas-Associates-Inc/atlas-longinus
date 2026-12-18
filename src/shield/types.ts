@@ -1,4 +1,5 @@
 import type { DestructionCertificate } from '../airlock/destruction-certificate.ts';
+import type { CoverageGapLedger } from './coverage-ledger.ts';
 
 export type StackDomain =
   | 'ts-web-api'
@@ -195,6 +196,7 @@ export interface AuditReport {
   findings: SecurityFinding[];
   craftProfile: EngineeringCraftProfile;
   consultingSummary?: ConsultingPostureSummary;
+  coverageLedger?: CoverageGapLedger;
   destructionCertificate: DestructionCertificate;
 }
 

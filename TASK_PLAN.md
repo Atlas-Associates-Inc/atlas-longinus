@@ -88,6 +88,10 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `src/graph/gcp-iam-parser.ts`, `src/report/remediation.ts`, `src/report/formatter.ts`, `src/shield/cli.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/rules.ts`, `src/shield/server.ts`, `public/app.js`, `public/styles.css`, `test/graph.test.ts`, `test/cli.test.ts`, `test/scanner.test.ts`
   - 内容: L0 コンサル成熟度・攻撃経路・WBS ROI・`LNG-CRAFT` の Web ダッシュボード統合と Zero-Trust `/api/blueprint` 実装、GCP ファイアウォール/VM/KMS 90日ローテーション/Cloud Run 平文シークレット/WORM監査バケット/Cloud Armor WAF/SQL SSL_NOT_ENFORCED 追加、Mermaid `flowchart LR` トポロジー図生成、JS Import 高速ガード、および `pixel-visual-gate` 全通過を実施する。
   - やらないこと: `innerHTML` の使用、外部 npm 依存の追加、無承認の `git commit` / `push`。
+- [x] **Task-11: 全出力常時 coverageLedger 開示・10エコシステム OSV (Maven/NuGet)・Shell SAST (LNG-SH-001)・ロックファイル＆Ruby 精度強化 (v0.11.0)**
+  - 対象ファイル: `TASK_PLAN.md`, `src/shield/coverage-ledger.ts`, `src/shield/scanner.ts`, `src/shield/rules.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/sarif.ts`, `src/shield/update-preflight.ts`, `src/shield/tech-catalog.ts`, `src/types.ts`, `src/cli.ts`, `src/report/sarif.ts`, `src/report/formatter.ts`, `public/app.js`, `README.md`, `test/scanner.test.ts`, `test/cli.test.ts`, `test/phase2.test.ts`
+  - 内容: `coverage-ledger.ts` へ未監査領域判定を一元化して全 CLI（`longinus` / `atlas-sovereign`）・両 SARIF・Blueprint・プロンプト・ローカル UI へ常時表示（`unclassified` 分類含む）、`.sql` スキャン盲点の解消、Maven（`pom.xml` / `build.gradle` / `gradle.lockfile`）＆ NuGet（`*.csproj` / `packages.lock.json`）対応による 10 エコシステム OSV 拡大、`pnpm-lock.yaml` v5 ＆ Yarn Berry ワークスペース除外、Shell SAST（`LNG-SH-001`）、Ruby `YAML.load` 誤検知是正、中立 AWS モノグラム＋6種 Simple Icons (CC0) 追加を実施する。
+  - やらないこと: `--fail-on-gap` オプション、外部 npm 依存の追加、サイト側リポジトリの編集、無承認の `git commit` / `push`。
 
 ---
 

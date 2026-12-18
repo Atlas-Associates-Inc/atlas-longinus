@@ -3,6 +3,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { McpConfigClient, ReportLanguage } from '../types.ts';
+import {
+  LOCKFILES,
+  NODE_LOCKFILES,
+  buildCoverageLedgerFromPaths,
+  classifyManifestStack,
+  normalizeFlutterAndroidJvmStacks,
+  scanCoverageLedgerForDirectory as scanCoverageLedgerPaths,
+  type CoverageGapCategory,
+  type CoverageGapItem,
+  type CoverageGapLedger,
+} from './coverage-ledger.ts';
+export {
+  buildCoverageLedgerFromPaths,
+  type CoverageGapCategory,
+  type CoverageGapItem,
+  type CoverageGapLedger,
+} from './coverage-ledger.ts';
 export {
   SUPPORTED_TECH_CATALOG,
   TECH_CATALOG_CATEGORIES,
@@ -159,6 +176,7 @@ export interface UpdatePreflightReport {
     reclaimableCaches: CleanupCacheEntry[];
     protectedSamples: string[];
   };
+  coverageLedger: CoverageGapLedger;
   recommendedModels: readonly FrontierModelRecommendation[];
 }
 
@@ -209,36 +227,6 @@ const MAX_MANIFEST_DEPTH = 5;
 const DIR_SIZE_MAX_ENTRIES = 10_000;
 const OSV_BATCH_SIZE = 500;
 const LIVE_TIMEOUT_MS = 10_000;
-
-const LOCKFILES = new Set([
-  'package-lock.json',
-  'pnpm-lock.yaml',
-  'yarn.lock',
-  'bun.lock',
-  'bun.lockb',
-  'npm-shrinkwrap.json',
-  'deno.lock',
-  'composer.lock',
-  'pubspec.lock',
-  'Podfile.lock',
-  'Cargo.lock',
-  'mix.lock',
-  'uv.lock',
-  'poetry.lock',
-  'go.sum',
-  'Gemfile.lock',
-  '.terraform.lock.hcl',
-]);
-
-const NODE_LOCKFILES = new Set([
-  'package-lock.json',
-  'pnpm-lock.yaml',
-  'yarn.lock',
-  'bun.lock',
-  'bun.lockb',
-  'npm-shrinkwrap.json',
-  'deno.lock',
-]);
 
 const HARD_PROTECTED_BASENAMES = new Set([
   'GoogleService-Info.plist',
@@ -323,6 +311,9 @@ const RECLAIMABLE_CACHE_DIRS = new Map<string, string>([
 
 const SAFE_JUNK_BASENAMES = new Set(['.DS_Store', 'Thumbs.db', 'Desktop.ini']);
 const SAFE_JUNK_SUFFIXES = ['.bak', '.orig', '.tmp', '.swp', '.swo'];
+
+const SHEBANG_SHELL_PREFIX_RE =
+  /^#!\s*\/(?:usr\/bin\/env\s+(?:-S\s+)?)?(?:bin\/|usr\/bin\/)?(?:ba|z|da|k|a)?sh\b/;
 
 const FRAMEWORK_RULES: ReadonlyArray<readonly [string, string]> = [
   ['next', 'Next.js'],
@@ -425,72 +416,6 @@ function probeGitState(rootDir: string, execFn: NonNullable<UpdatePreflightDeps[
   return { isGitRepo: true, gitRoot, branch, head, dirtyCount, trackedFiles };
 }
 
-function classifyManifest(relPosix: string, baseName: string): string | null {
-  if (
-    baseName === 'package.json' ||
-    baseName === '.nvmrc' ||
-    baseName === '.node-version' ||
-    baseName === 'deno.json' ||
-    baseName === 'deno.jsonc' ||
-    NODE_LOCKFILES.has(baseName)
-  ) {
-    return 'node-ts';
-  }
-  if (
-    baseName === 'composer.json' ||
-    baseName === 'composer.lock' ||
-    baseName === 'wp-config.php' ||
-    baseName === 'artisan'
-  ) {
-    return 'php-composer';
-  }
-  if (
-    [
-      'pubspec.yaml',
-      'pubspec.lock',
-      '.fvmrc',
-      'Podfile',
-      'Podfile.lock',
-      'build.gradle',
-      'build.gradle.kts',
-      'gradle-wrapper.properties',
-    ].includes(baseName)
-  ) {
-    return 'flutter-dart';
-  }
-  if (['pyproject.toml', 'requirements.txt', 'requirements-dev.txt', 'uv.lock', 'poetry.lock', '.python-version'].includes(baseName)) {
-    return 'python';
-  }
-  if (['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].includes(baseName)) {
-    return 'rust';
-  }
-  if (['mix.exs', 'mix.lock'].includes(baseName)) {
-    return 'elixir';
-  }
-  if (['go.mod', 'go.sum'].includes(baseName)) {
-    return 'go';
-  }
-  if (['Gemfile', 'Gemfile.lock'].includes(baseName)) {
-    return 'ruby';
-  }
-  if (['Package.swift', 'Package.resolved'].includes(baseName)) {
-    return 'swift-apple';
-  }
-  if (baseName.endsWith('.tf') || baseName === '.terraform.lock.hcl') {
-    return 'terraform';
-  }
-  if (baseName.startsWith('Dockerfile') || /^(?:docker-)?compose.*\.(?:ya?ml)$/i.test(baseName)) {
-    return 'docker';
-  }
-  if (relPosix.startsWith('.github/workflows/') && /\.(?:ya?ml)$/i.test(baseName)) {
-    return 'github-actions';
-  }
-  if (/mcp.*\.json$/i.test(baseName)) {
-    return 'mcp-config';
-  }
-  return null;
-}
-
 function inspectCacheDirectory(absDir: string, gitRootReal: string, trackedFiles: ReadonlySet<string>) {
   let bytes = 0;
   let fileCount = 0;
@@ -534,6 +459,8 @@ function walkWorkspace(rootReal: string, gitInfo: ReturnType<typeof probeGitStat
   const reclaimableCaches: CleanupCacheEntry[] = [];
   const protectedSamples: string[] = [];
   const mcpConfigFiles: string[] = [];
+  const allRelativePaths: string[] = [];
+  const shebangShellPaths = new Set<string>();
 
   const addManifest = (stack: string, relPosix: string) => {
     if (!stacks.has(stack)) stacks.set(stack, []);
@@ -607,26 +534,46 @@ function walkWorkspace(rootReal: string, gitInfo: ReturnType<typeof probeGitStat
         safeAutoDelete.push({ path: relPosix, bytes: lst.size, reason: 'Untracked OS/editor temp file' });
       }
 
-      const stack = classifyManifest(relPosix, entry.name);
+      const stack = classifyManifestStack(relPosix, entry.name);
       if (stack) {
         addManifest(stack, relPosix);
         if (stack === 'mcp-config') mcpConfigFiles.push(fullPath);
+      }
+
+      allRelativePaths.push(relPosix);
+      if (path.posix.extname(entry.name) === '' && lst.size > 2 && lst.size <= 512 * 1024) {
+        try {
+          const fd = fs.openSync(fullPath, 'r');
+          try {
+            const buf = Buffer.alloc(160);
+            const bytes = fs.readSync(fd, buf, 0, 160, 0);
+            const firstLine = buf.subarray(0, bytes).toString('utf8').split(/\r?\n/, 1)[0] ?? '';
+            if (SHEBANG_SHELL_PREFIX_RE.test(firstLine)) shebangShellPaths.add(relPosix);
+          } finally {
+            fs.closeSync(fd);
+          }
+        } catch {
+          // Ignore unreadable extensionless file
+        }
       }
     }
   };
 
   visit(rootReal, 0);
+  const normalizedStacks = normalizeFlutterAndroidJvmStacks(Object.fromEntries(stacks.entries()));
   return {
-    stacks: Object.fromEntries([...stacks.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
+    stacks: normalizedStacks,
     safeAutoDelete,
     reclaimableCaches,
     protectedSamples,
     mcpConfigFiles,
+    allRelativePaths,
+    shebangShellPaths,
   };
 }
 
 /**
- * Parses lockfiles across 8 ecosystems (npm, Packagist, crates.io, Pub, PyPI, Hex, Go, RubyGems)
+ * Parses lockfiles across 10 ecosystems (npm, Packagist, crates.io, Pub, PyPI, Hex, Go, RubyGems, Maven, NuGet)
  * into deduplicated OSV.dev package descriptors.
  */
 export function parseLockfilesForOsv(
@@ -646,7 +593,7 @@ export function parseLockfilesForOsv(
     }
   };
 
-  // 1. npm (package-lock.json v2/v3 & v1)
+  // 1. npm (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock JSONC, deno.lock)
   for (const relLock of (stacks['node-ts'] ?? []).filter((m) => path.posix.basename(m) === 'package-lock.json')) {
     try {
       const parsed = JSON.parse(fs.readFileSync(path.join(rootReal, relLock), 'utf8')) as {
@@ -669,6 +616,123 @@ export function parseLockfilesForOsv(
       }
     } catch {
       // Ignore malformed package-lock.json
+    }
+  }
+
+  for (const relLock of (stacks['node-ts'] ?? []).filter((m) => path.posix.basename(m) === 'pnpm-lock.yaml')) {
+    try {
+      const text = fs.readFileSync(path.join(rootReal, relLock), 'utf8');
+      // pnpm lockfile v6 / v9 syntax: 'next@16.0.0': or '/@scope/pkg@1.2.3(react@19.0.0)':
+      for (const m of text.matchAll(
+        /^\s{0,4}['"]?\/?(@?[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)?)@([0-9]+\.[0-9]+\.[0-9]+[^('":\s]*)(?:\([^)]*\))?['"]?:\s*$/gm,
+      )) {
+        const cleanVer = (m[2] ?? '').split('_')[0];
+        addPkg('npm', m[1], cleanVer, relLock);
+      }
+      // pnpm lockfile v5 syntax: /lodash/4.17.20:, /@babel/core/7.23.0:, /react-dom/18.2.0_react@18.2.0:
+      for (const m of text.matchAll(
+        /^\s{0,4}['"]?\/(@[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)\/([0-9]+\.[0-9]+\.[0-9]+[^_('":\s]*)(?:_[^'":\s]+|\([^)]*\))?['"]?:\s*$/gm,
+      )) {
+        addPkg('npm', m[1], m[2], relLock);
+      }
+    } catch {
+      // Ignore unreadable pnpm-lock.yaml
+    }
+  }
+
+  for (const relLock of (stacks['node-ts'] ?? []).filter((m) => path.posix.basename(m) === 'yarn.lock')) {
+    try {
+      const text = fs.readFileSync(path.join(rootReal, relLock), 'utf8');
+      let currentNames: string[] = [];
+      for (const line of text.split(/\r?\n/)) {
+        if (!line || line.startsWith('#') || line.startsWith('__metadata')) continue;
+        if (!/^\s/.test(line) && line.trimEnd().endsWith(':')) {
+          const header = line.trim().slice(0, -1);
+          const names: string[] = [];
+          for (const part of header.split(',')) {
+            const cleaned = part.trim().replace(/^['"]|['"]$/g, '');
+            if (/@(?:workspace|link|portal|file|exec):/i.test(cleaned)) continue;
+            const idx = cleaned.indexOf('@', cleaned.startsWith('@') ? 1 : 0);
+            if (idx > 0) names.push(cleaned.slice(0, idx));
+          }
+          currentNames = [...new Set(names)];
+          continue;
+        }
+        if (currentNames.length > 0) {
+          const verMatch = line.match(/^\s{2,4}version(?::\s*|\s+)"?([0-9]+\.[0-9]+\.[0-9]+[^"\s]*)"?/);
+          if (verMatch?.[1]) {
+            if (verMatch[1] !== '0.0.0-use.local') {
+              for (const name of currentNames) addPkg('npm', name, verMatch[1], relLock);
+            }
+            currentNames = [];
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable yarn.lock
+    }
+  }
+
+  for (const relLock of (stacks['node-ts'] ?? []).filter((m) => path.posix.basename(m) === 'bun.lock')) {
+    try {
+      const raw = fs.readFileSync(path.join(rootReal, relLock), 'utf8');
+      let cleaned = '';
+      let inStr = false;
+      for (let i = 0; i < raw.length; i += 1) {
+        const ch = raw[i]!;
+        if (inStr) {
+          cleaned += ch;
+          if (ch === '\\' && i + 1 < raw.length) {
+            cleaned += raw[i + 1]!;
+            i += 1;
+            continue;
+          }
+          if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = true;
+          cleaned += ch;
+          continue;
+        }
+        if (ch === '/' && raw[i + 1] === '/') {
+          while (i < raw.length && raw[i] !== '\n') i += 1;
+          if (i < raw.length) cleaned += '\n';
+          continue;
+        }
+        cleaned += ch;
+      }
+      const noTrailing = cleaned.replace(/,(\s*[}\]])/g, '$1');
+      const parsed = JSON.parse(noTrailing) as { packages?: Record<string, unknown[]> };
+      for (const tuple of Object.values(parsed.packages ?? {})) {
+        const spec = Array.isArray(tuple) ? tuple[0] : undefined;
+        if (typeof spec !== 'string') continue;
+        const atIdx = spec.lastIndexOf('@');
+        if (atIdx <= 0) continue;
+        const name = spec.slice(0, atIdx);
+        const ver = spec.slice(atIdx + 1);
+        if (/^[0-9]/.test(ver)) addPkg('npm', name, ver, relLock);
+      }
+    } catch {
+      // Ignore malformed bun.lock
+    }
+  }
+
+  for (const relLock of (stacks['node-ts'] ?? []).filter((m) => path.posix.basename(m) === 'deno.lock')) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(rootReal, relLock), 'utf8')) as {
+        npm?: { packages?: Record<string, unknown>; specifiers?: Record<string, string> };
+      };
+      for (const pkgKey of Object.keys(parsed?.npm?.packages ?? {})) {
+        const baseSpec = pkgKey.split('_')[0] ?? pkgKey;
+        const atIdx = baseSpec.lastIndexOf('@');
+        if (atIdx <= 0) continue;
+        const name = baseSpec.slice(0, atIdx);
+        const ver = baseSpec.slice(atIdx + 1);
+        if (/^[0-9]/.test(ver)) addPkg('npm', name, ver, relLock);
+      }
+    } catch {
+      // Ignore malformed deno.lock
     }
   }
 
@@ -753,7 +817,7 @@ export function parseLockfilesForOsv(
     }
   }
 
-  // 6. PyPI (uv.lock / poetry.lock)
+  // 6. PyPI (uv.lock / poetry.lock / pinned == in requirements*.txt)
   for (const relLock of (stacks['python'] ?? []).filter((m) =>
     ['uv.lock', 'poetry.lock'].includes(path.posix.basename(m)),
   )) {
@@ -766,6 +830,21 @@ export function parseLockfilesForOsv(
       }
     } catch {
       // Ignore unreadable Python lockfile
+    }
+  }
+  for (const relReq of (stacks['python'] ?? []).filter((m) =>
+    ['requirements.txt', 'requirements-dev.txt'].includes(path.posix.basename(m)),
+  )) {
+    try {
+      const text = fs.readFileSync(path.join(rootReal, relReq), 'utf8');
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.replace(/#.*$/, '').trim();
+        if (!line || line.startsWith('-')) continue;
+        const m = line.match(/^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*==\s*([0-9][A-Za-z0-9_.*+-]*)/);
+        if (m) addPkg('PyPI', m[1], m[2], relReq);
+      }
+    } catch {
+      // Ignore unreadable requirements.txt
     }
   }
 
@@ -802,7 +881,167 @@ export function parseLockfilesForOsv(
     }
   }
 
+  // 9. Maven (gradle.lockfile, libs.versions.toml, concrete versions in pom.xml / build.gradle*)
+  for (const relLock of (stacks['jvm-dotnet'] ?? []).filter((m) => path.posix.basename(m) === 'gradle.lockfile')) {
+    try {
+      const text = fs.readFileSync(path.join(rootReal, relLock), 'utf8');
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('empty=')) continue;
+        const m = trimmed.match(/^([A-Za-z0-9._-]+:[A-Za-z0-9._-]+):([0-9][A-Za-z0-9._+-]*)=/);
+        if (m) addPkg('Maven', m[1], m[2], relLock);
+      }
+    } catch {
+      // Ignore unreadable gradle.lockfile
+    }
+  }
+
+  for (const relToml of (stacks['jvm-dotnet'] ?? []).filter((m) => path.posix.basename(m) === 'libs.versions.toml')) {
+    try {
+      const text = fs.readFileSync(path.join(rootReal, relToml), 'utf8');
+      const versions = new Map<string, string>();
+      let section = '';
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.replace(/#.*$/, '').trim();
+        if (!line) continue;
+        const secMatch = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
+        if (secMatch) {
+          section = secMatch[1]!;
+          continue;
+        }
+        if (section === 'versions') {
+          const kv = line.match(/^([A-Za-z0-9_.-]+)\s*=\s*["']([^"']+)["']/);
+          if (kv) versions.set(kv[1]!, kv[2]!);
+        } else if (section === 'libraries') {
+          const modMatch = line.match(/\bmodule\s*=\s*["']([A-Za-z0-9._-]+:[A-Za-z0-9._-]+)["']/);
+          const groupMatch = line.match(/\bgroup\s*=\s*["']([^"']+)["']/);
+          const nameMatch = line.match(/\bname\s*=\s*["']([^"']+)["']/);
+          const ga = modMatch?.[1] ?? (groupMatch && nameMatch ? `${groupMatch[1]}:${nameMatch[1]}` : undefined);
+          const inlineStr = !ga ? line.match(/=\s*["']([A-Za-z0-9._-]+:[A-Za-z0-9._-]+):([0-9][^"']*)["']/) : null;
+          if (inlineStr) {
+            addPkg('Maven', inlineStr[1], inlineStr[2], relToml);
+            continue;
+          }
+          if (!ga) continue;
+          const verLit = line.match(/\bversion\s*=\s*["']([0-9][^"']*)["']/)?.[1];
+          const verRef = line.match(/\bversion\.ref\s*=\s*["']([^"']+)["']/)?.[1];
+          const resolved = verLit ?? (verRef ? versions.get(verRef) : undefined);
+          if (resolved && /^[0-9]/.test(resolved)) addPkg('Maven', ga, resolved, relToml);
+        }
+      }
+    } catch {
+      // Ignore unreadable libs.versions.toml
+    }
+  }
+
+  for (const relPom of (stacks['jvm-dotnet'] ?? []).filter((m) => path.posix.basename(m) === 'pom.xml')) {
+    try {
+      const cleanXml = fs.readFileSync(path.join(rootReal, relPom), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+      const props = new Map<string, string>();
+      const propSection = cleanXml.match(/<properties>([\s\S]*?)<\/properties>/i)?.[1] ?? '';
+      for (const pm of propSection.matchAll(/<([A-Za-z0-9_.-]+)>([^<]+)<\/\1>/g)) {
+        props.set(pm[1]!, pm[2]!.trim());
+      }
+      const depBody = cleanXml
+        .replace(/<dependencyManagement>[\s\S]*?<\/dependencyManagement>/gi, '')
+        .replace(/<build>[\s\S]*?<\/build>/gi, '');
+      for (const dm of depBody.matchAll(/<dependency>([\s\S]*?)<\/dependency>/gi)) {
+        const block = dm[1]!;
+        const groupId = block.match(/<groupId>([^<]+)<\/groupId>/i)?.[1]?.trim();
+        const artifactId = block.match(/<artifactId>([^<]+)<\/artifactId>/i)?.[1]?.trim();
+        const rawVer = block.match(/<version>([^<]+)<\/version>/i)?.[1]?.trim();
+        if (!groupId || !artifactId || !rawVer) continue;
+        const resolvedVer = rawVer.replace(/\$\{([^}]+)\}/g, (full, key: string) => props.get(key.trim()) ?? full);
+        if (/^[0-9][A-Za-z0-9._+-]*$/.test(resolvedVer) && !resolvedVer.includes('${')) {
+          addPkg('Maven', `${groupId}:${artifactId}`, resolvedVer, relPom);
+        }
+      }
+    } catch {
+      // Ignore unreadable pom.xml
+    }
+  }
+
+  for (const relGradle of (stacks['jvm-dotnet'] ?? []).filter((m) =>
+    ['build.gradle', 'build.gradle.kts'].includes(path.posix.basename(m)),
+  )) {
+    try {
+      const clean = fs
+        .readFileSync(path.join(rootReal, relGradle), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      for (const gm of clean.matchAll(
+        /(?:implementation|api|compileOnly|runtimeOnly|testImplementation|ksp|kapt)\s*\(?\s*['"]([A-Za-z0-9._-]+:[A-Za-z0-9._-]+):([0-9][A-Za-z0-9._+-]*)['"]/g,
+      )) {
+        addPkg('Maven', gm[1], gm[2], relGradle);
+      }
+    } catch {
+      // Ignore unreadable build.gradle*
+    }
+  }
+
+  // 10. NuGet (packages.lock.json, concrete versions in *.csproj / Directory.Packages.props / packages.config)
+  for (const relLock of (stacks['jvm-dotnet'] ?? []).filter((m) => path.posix.basename(m) === 'packages.lock.json')) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(rootReal, relLock), 'utf8')) as {
+        dependencies?: Record<string, Record<string, { resolved?: string }>>;
+      };
+      for (const tfmDeps of Object.values(parsed.dependencies ?? {})) {
+        if (!tfmDeps || typeof tfmDeps !== 'object') continue;
+        for (const [pkgName, meta] of Object.entries(tfmDeps)) {
+          if (typeof meta?.resolved === 'string' && /^[0-9]/.test(meta.resolved)) {
+            addPkg('NuGet', pkgName, meta.resolved, relLock);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed packages.lock.json
+    }
+  }
+
+  for (const relProj of (stacks['jvm-dotnet'] ?? []).filter((m) => {
+    const base = path.posix.basename(m);
+    return /\.(?:csproj|fsproj|vbproj)$/i.test(base) || base === 'Directory.Packages.props';
+  })) {
+    try {
+      const cleanXml = fs.readFileSync(path.join(rootReal, relProj), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+      for (const pm of cleanXml.matchAll(/<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/gi)) {
+        const attrs = pm[1] ?? '';
+        const body = pm[2] ?? '';
+        const pkgName = attrs.match(/\b(?:Include|Update)\s*=\s*"([^"]+)"/i)?.[1]?.trim();
+        const attrVer = attrs.match(/\bVersion\s*=\s*"([^"]+)"/i)?.[1]?.trim();
+        const bodyVer = body.match(/<Version>([^<]+)<\/Version>/i)?.[1]?.trim();
+        const ver = attrVer ?? bodyVer;
+        if (pkgName && ver && /^[0-9][A-Za-z0-9._+-]*$/.test(ver) && !ver.includes('$(')) {
+          addPkg('NuGet', pkgName, ver, relProj);
+        }
+      }
+    } catch {
+      // Ignore unreadable MSBuild project file
+    }
+  }
+
+  for (const relCfg of (stacks['jvm-dotnet'] ?? []).filter((m) => path.posix.basename(m) === 'packages.config')) {
+    try {
+      const cleanXml = fs.readFileSync(path.join(rootReal, relCfg), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+      for (const pm of cleanXml.matchAll(/<package\b[^>]*?\bid\s*=\s*"([^"]+)"[^>]*?\bversion\s*=\s*"([0-9][A-Za-z0-9._+-]*)"/gi)) {
+        addPkg('NuGet', pm[1], pm[2], relCfg);
+      }
+    } catch {
+      // Ignore unreadable packages.config
+    }
+  }
+
   return [...dedup.values()];
+}
+
+export function scanCoverageLedgerForDirectory(
+  rootDir: string,
+  options?: { excludeTopDirs?: ReadonlySet<string> },
+): CoverageGapLedger {
+  return scanCoverageLedgerPaths(rootDir, {
+    ...options,
+    countIndexedPackages: (rootReal, stacks) => parseLockfilesForOsv(rootReal, stacks).length,
+  });
 }
 
 function parseSemverTuple(raw: string): [number, number, number] | null {
@@ -881,6 +1120,59 @@ function readManifestConstraints(rootReal: string, stacks: Readonly<Record<strin
   if ((stacks['php-composer'] ?? []).some((m) => path.posix.basename(m) === 'wp-config.php')) frameworks.add('WordPress');
   if (stacks['flutter-dart']) frameworks.add('Flutter / Dart');
   if (stacks['elixir']) frameworks.add('Elixir');
+  if (stacks['swift-apple']) frameworks.add('Swift / SwiftPM');
+
+  for (const relPy of (stacks['python'] ?? []).filter((m) =>
+    ['pyproject.toml', 'requirements.txt', 'requirements-dev.txt'].includes(path.posix.basename(m)),
+  )) {
+    try {
+      const raw = fs.readFileSync(path.join(rootReal, relPy), 'utf8').toLowerCase();
+      if (/\bfastapi\b/.test(raw)) frameworks.add('FastAPI');
+      if (/\bdjango\b/.test(raw)) frameworks.add('Django');
+      if (/\bflask\b/.test(raw)) frameworks.add('Flask');
+    } catch {
+      // Ignore unreadable Python manifest
+    }
+  }
+  for (const relMix of (stacks['elixir'] ?? []).filter((m) => path.posix.basename(m) === 'mix.exs')) {
+    try {
+      if (/:phoenix\b/.test(fs.readFileSync(path.join(rootReal, relMix), 'utf8'))) frameworks.add('Phoenix');
+    } catch {
+      // Ignore unreadable mix.exs
+    }
+  }
+  for (const relGem of (stacks['ruby'] ?? []).filter((m) => path.posix.basename(m) === 'Gemfile')) {
+    try {
+      if (/gem\s+['"]rails['"]/.test(fs.readFileSync(path.join(rootReal, relGem), 'utf8'))) frameworks.add('Ruby on Rails');
+    } catch {
+      // Ignore unreadable Gemfile
+    }
+  }
+  for (const relCargo of (stacks['rust'] ?? []).filter((m) => path.posix.basename(m) === 'Cargo.toml')) {
+    try {
+      if (/\b(?:axum|actix-web|rocket|tokio)\b/.test(fs.readFileSync(path.join(rootReal, relCargo), 'utf8'))) {
+        frameworks.add('Rust (Axum/Actix/Tokio)');
+      }
+    } catch {
+      // Ignore unreadable Cargo.toml
+    }
+  }
+  for (const relJvm of stacks['jvm-dotnet'] ?? []) {
+    const base = path.posix.basename(relJvm);
+    if (base === 'pom.xml' || base === 'build.gradle' || base === 'build.gradle.kts' || base === 'gradle.lockfile') {
+      frameworks.add('Java / Maven / Gradle');
+    }
+    if (/\.(?:csproj|fsproj|vbproj)$/i.test(base) || base === 'packages.lock.json' || base === 'Directory.Packages.props') {
+      frameworks.add('.NET / NuGet');
+    }
+    try {
+      const raw = fs.readFileSync(path.join(rootReal, relJvm), 'utf8').toLowerCase();
+      if (/spring-boot|org\.springframework\.boot/.test(raw)) frameworks.add('Spring Boot / JVM');
+      if (/\bkotlin\b|jetbrains\.kotlin/.test(raw)) frameworks.add('Kotlin');
+    } catch {
+      // Ignore unreadable JVM/.NET file
+    }
+  }
 
   for (const relFvm of (stacks['flutter-dart'] ?? []).filter((m) => path.posix.basename(m) === '.fvmrc')) {
     try {
@@ -952,6 +1244,35 @@ function extractGitPins(rootReal: string, stacks: Readonly<Record<string, readon
       }
     } catch {
       // Ignore unreadable Cargo.toml
+    }
+  }
+  for (const relResolved of (stacks['swift-apple'] ?? []).filter((m) => path.posix.basename(m) === 'Package.resolved')) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(rootReal, relResolved), 'utf8')) as {
+        pins?: Array<{ identity?: string; package?: string; location?: string; repositoryURL?: string; state?: { version?: string; revision?: string; branch?: string } }>;
+        object?: { pins?: Array<{ package?: string; repositoryURL?: string; state?: { version?: string; revision?: string; branch?: string } }> };
+      };
+      const entries = parsed.pins ?? parsed.object?.pins ?? [];
+      for (const entry of entries) {
+        const pkg = entry.identity ?? entry.package;
+        const repoUrl = entry.location ?? entry.repositoryURL;
+        if (!pkg || !repoUrl) continue;
+        const ver = entry.state?.version;
+        const rev = entry.state?.revision;
+        const branch = entry.state?.branch;
+        pins.push({
+          file: relResolved,
+          ecosystem: 'swift-pm',
+          package: pkg,
+          repoUrl,
+          refType: ver ? 'version' : rev ? 'rev' : branch ? 'branch' : 'HEAD',
+          pinnedRef: ver ?? (rev ? rev.slice(0, 12) : branch ?? 'HEAD'),
+          status: 'static-pin',
+          latestRef: null,
+        });
+      }
+    } catch {
+      // Ignore malformed Package.resolved
     }
   }
   return pins;
@@ -1190,6 +1511,16 @@ export async function runUpdatePreflight(
     manifestMeta.npmRanges,
     manifestMeta.composerRanges,
   );
+  const coverageLedger = buildCoverageLedgerFromPaths({
+    relativePaths: walk.allRelativePaths,
+    rootReal,
+    shebangShellPaths: walk.shebangShellPaths,
+    lockedPackagesIndexed: osvAudit.scannedPackages,
+    osvStatus: osvAudit.status,
+    npmHasRanges: manifestMeta.npmRanges.size > 0,
+    composerHasRanges: manifestMeta.composerRanges.size > 0,
+    stacksOverride: walk.stacks,
+  });
 
   return {
     schemaVersion: 2,
@@ -1218,6 +1549,7 @@ export async function runUpdatePreflight(
       reclaimableCaches: walk.reclaimableCaches,
       protectedSamples: walk.protectedSamples,
     },
+    coverageLedger,
     recommendedModels: RECOMMENDED_FRONTIER_MODELS,
   };
 }
@@ -1260,7 +1592,7 @@ export function checkCanonicalRepoFreshness(
 ): CanonicalFreshnessResult {
   const rootReal = fs.realpathSync(path.resolve(longinusRoot));
   const execFn = options?.deps?.execFileFn ?? defaultExecFile;
-  let localVersion = '0.10.0';
+  let localVersion = '0.11.0';
   let zeroDependenciesVerified = false;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootReal, 'package.json'), 'utf8')) as {
@@ -1459,6 +1791,26 @@ export function formatUpdateReportTable(
       isJa
         ? `- OSV 脆弱パッケージ: ${delta.osvVulnerableBefore} -> ${delta.osvVulnerableAfter} (削減 ${Math.max(0, -delta.osvVulnerableDelta)} 件) / 回収可能キャッシュ削減: ${delta.reclaimableBytesFreed} bytes`
         : `- OSV Vulnerable Packages: ${delta.osvVulnerableBefore} -> ${delta.osvVulnerableAfter} (fixed ${Math.max(0, -delta.osvVulnerableDelta)}) / Reclaimed Cache Bytes: ${delta.reclaimableBytesFreed} bytes`,
+    );
+  }
+
+  lines.push('');
+  lines.push(
+    isJa
+      ? '## 監査カバー範囲＆このツールで監査できなかった箇所（誠実開示）'
+      : '## Audit Coverage & Unaudited Blind-Spot Disclosure',
+  );
+  lines.push(
+    isJa
+      ? `- **深層静的SAST対象ファイル**: ${report.coverageLedger.deepAuditedFileCount} 件 / **ロックファイル索引済み**: ${report.coverageLedger.lockedPackagesIndexed} パッケージ`
+      : `- **Deep SAST Source Files**: ${report.coverageLedger.deepAuditedFileCount} / **Locked Packages Indexed**: ${report.coverageLedger.lockedPackagesIndexed}`,
+  );
+  for (const gap of report.coverageLedger.gaps) {
+    const sampleNote = gap.samplePaths.length > 0 ? ` (${gap.samplePaths.join(', ')})` : '';
+    lines.push(
+      isJa
+        ? `- ⚠️ **[${gap.category}]** ${gap.labelJa}${sampleNote} → 推奨: ${gap.actionJa}`
+        : `- ⚠️ **[${gap.category}]** ${gap.labelEn}${sampleNote} -> Action: ${gap.actionEn}`,
     );
   }
 

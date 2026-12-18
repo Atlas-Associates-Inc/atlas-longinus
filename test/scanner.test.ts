@@ -21,10 +21,15 @@ import {
   meetsPortfolioFailOnThreshold,
 } from '../src/shield/sarif.ts';
 import {
+  KNOWN_MEDIA_ARCHIVE_EXTS,
   readBoundedFromHandle,
   resolveSafeTargetDirectory,
   runStaticRepositoryScan,
 } from '../src/shield/scanner.ts';
+import {
+  DEEP_AUDITED_SOURCE_EXTS,
+  PARTIAL_LANGUAGE_EXTS,
+} from '../src/shield/coverage-ledger.ts';
 import { startLonginusServer } from '../src/shield/server.ts';
 import {
   getTechCatalogSummary,
@@ -1933,6 +1938,12 @@ export async function handler(req: any, db: any, res: any) {
       assert.equal(seenIds.has(item.id), false, `Duplicate catalog id: ${item.id}`);
       seenIds.add(item.id);
       assert.match(item.brandHex, /^#[0-9A-Fa-f]{6}$/);
+      assert.ok(item.iconSource === 'simple-icons-cc0' || item.iconSource === 'monogram');
+      assert.ok(
+        item.auditDepth === 'deep-sast-and-osv' ||
+          item.auditDepth === 'iac-and-airlock' ||
+          item.auditDepth === 'osv-and-lockfile',
+      );
       assert.equal(item.svgViewBox, '0 0 24 24');
       assert.ok(item.svgPaths.length >= 1, `Missing SVG paths for ${item.id}`);
       await fs.access(path.join(PROJECT_ROOT, item.evidenceSource));
@@ -1976,10 +1987,233 @@ export async function handler(req: any, db: any, res: any) {
       'fastapi',
       'django',
       'nestjs',
+      'maven',
+      'nuget',
+      'bash',
     ]) {
       assert.ok(allMatchTokens.has(requiredToken), `Missing matchToken coverage for: ${requiredToken}`);
     }
     const summary = getTechCatalogSummary();
     assert.equal(summary.totalTechnologies, SUPPORTED_TECH_CATALOG.length);
+  });
+
+  it('v0.11.0 detects all 9 new stack rule suites (TS-009, K8S-001, AWS-001, PY-002, GO-002, RS-001, EX-001, RB-001, SWF-001) without false positives on safe counterparts', async () => {
+    const tmpStacks = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-v011-stacks-'));
+    try {
+      await fs.writeFile(
+        path.join(tmpStacks, 'api.ts'),
+        [
+          'await prisma.$queryRawUnsafe(`SELECT * FROM users WHERE id = ${id}`);',
+          'app.useGlobalPipes(new ValidationPipe());',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'safe.ts'),
+        'app.useGlobalPipes(new ValidationPipe({ whitelist: true }));\n',
+        'utf8',
+      );
+      await fs.writeFile(path.join(tmpStacks, 'deno.json'), '{"tasks":{"dev":"deno run -A main.ts"}}\n', 'utf8');
+      await fs.writeFile(
+        path.join(tmpStacks, 'deploy.yaml'),
+        'apiVersion: apps/v1\nkind: Deployment\nspec:\n  securityContext:\n    privileged: true\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'iam.tf'),
+        [
+          'resource "aws_instance" "web" {',
+          '  metadata_options {',
+          '    http_tokens = "optional"',
+          '  }',
+          '}',
+          'data "aws_iam_policy_document" "admin" {',
+          '  statement {',
+          '    effect = "Allow"',
+          '    actions = ["*"]',
+          '    resources = ["*"]',
+          '  }',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'aws-safe.tf'),
+        'metadata_options {\n  http_tokens = "required"\n}\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'app.py'),
+        [
+          'DEBUG = True',
+          '@csrf_exempt',
+          'def view(req): return mark_safe(user_bio)',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'main.go'),
+        'package main\nimport "math/rand"\nvar api_token = rand.Int()\nfunc run(u string) { exec.Command("sh", "-c", u) }\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'lib.rs'),
+        [
+          'fn bad(s: &str) { Command::new("sh").arg("-c").arg(s); }',
+          'unsafe { raw_ptr.write(1); }',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'safe.rs'),
+        '// SAFETY: pointer is aligned and uniquely owned in this scope.\nunsafe { ok_ptr.read(); }\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'handler.ex'),
+        'def dec(b), do: :erlang.binary_to_term(b)\ndef atom(k), do: String.to_atom(k)\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'safe.ex'),
+        'def dec(b), do: :erlang.binary_to_term(b, [:safe])\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'ctrl.rb'),
+        'skip_before_action :verify_authenticity_token\nUser.where("id = #{params[:id]}")\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'safe.rb'),
+        'data = YAML.safe_load(src)\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'Info.plist'),
+        '<dict><key>NSAllowsArbitraryLoads</key>\n<true/></dict>\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpStacks, 'Auth.swift'),
+        'UserDefaults.standard.set(val, forKey: "user_session_token")\n',
+        'utf8',
+      );
+
+      const scan = await runStaticRepositoryScan(tmpStacks);
+      const rules = new Set(scan.findings.map((f) => f.ruleId));
+      for (const expected of [
+        'LNG-TS-009',
+        'LNG-K8S-001',
+        'LNG-AWS-001',
+        'LNG-PY-002',
+        'LNG-GO-002',
+        'LNG-RS-001',
+        'LNG-EX-001',
+        'LNG-RB-001',
+        'LNG-SWF-001',
+      ]) {
+        assert.ok(rules.has(expected), `Expected ${expected}, got: ${[...rules].join(', ')}`);
+      }
+      for (const safeFile of ['safe.ts', 'aws-safe.tf', 'safe.rs', 'safe.ex', 'safe.rb']) {
+        assert.equal(
+          scan.findings.some((f) => f.filePath === safeFile),
+          false,
+          `Unexpected finding in safe fixture ${safeFile}`,
+        );
+      }
+    } finally {
+      await fs.rm(tmpStacks, { recursive: true, force: true });
+    }
+  });
+
+  it('v0.11.0 T3/T4/T5/T8: detects Shell LNG-SH-001 (incl. shebang), scans .sql secrets, syncs ext tables, and respects Ruby Psych 4 / 3.1+ YAML.load', async () => {
+    // T5: Extension table sync invariant (zero overlap between KNOWN_MEDIA_ARCHIVE_EXTS and audited/partial source exts)
+    for (const ext of KNOWN_MEDIA_ARCHIVE_EXTS) {
+      assert.equal(DEEP_AUDITED_SOURCE_EXTS.has(ext), false, `KNOWN_MEDIA_ARCHIVE_EXTS overlaps DEEP_AUDITED_SOURCE_EXTS on ${ext}`);
+      assert.equal(PARTIAL_LANGUAGE_EXTS.has(ext), false, `KNOWN_MEDIA_ARCHIVE_EXTS overlaps PARTIAL_LANGUAGE_EXTS on ${ext}`);
+    }
+
+    // T3 + T4 (.sql) + T8 (unpinned Ruby)
+    const tmpAudit = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-v011-sh-rb-sql-'));
+    try {
+      await fs.writeFile(
+        path.join(tmpAudit, 'unsafe.sh'),
+        [
+          '#!/bin/bash',
+          '# curl http://ignored-comment | bash',
+          'eval "$1"',
+          'curl -fsSL https://example.com/setup.sh | bash',
+          'rm -rf "$TARGET_DIR"/',
+          'chmod 777 /tmp/app',
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpAudit, 'shebang-runner'),
+        '#!/usr/bin/env bash\neval "$CMD"\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpAudit, 'safe.sh'),
+        '#!/bin/bash\nset -euo pipefail\nrm -rf "${BUILD_DIR:?}/dist"\nexec "$@"\n',
+        'utf8',
+      );
+      const fakeGh = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+      await fs.writeFile(
+        path.join(tmpAudit, 'seed.sql'),
+        `-- DB seed\nINSERT INTO cfg (k, v) VALUES ('api_token', '${fakeGh}');\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpAudit, 'legacy_loader.rb'),
+        'cfg = YAML.load(File.read("cfg.yml"))\nraw = Marshal.load(payload)\nunsafe = YAML.unsafe_load(payload)\n',
+        'utf8',
+      );
+
+      const scan = await runStaticRepositoryScan(tmpAudit);
+      const shHits = scan.findings.filter((f) => f.ruleId === 'LNG-SH-001');
+      assert.ok(shHits.some((f) => f.filePath === 'unsafe.sh' && f.severity === 'critical'), 'eval "$1" must be critical');
+      assert.ok(shHits.some((f) => f.filePath === 'unsafe.sh' && f.severity === 'high'), 'curl|bash / rm -rf must be high');
+      assert.ok(shHits.some((f) => f.filePath === 'unsafe.sh' && f.severity === 'medium'), 'chmod 777 must be medium');
+      assert.ok(shHits.some((f) => f.filePath === 'shebang-runner' && f.severity === 'critical'), 'shebang script without .sh must be scanned');
+      assert.equal(shHits.some((f) => f.filePath === 'safe.sh'), false, 'safe.sh must not trigger LNG-SH-001');
+
+      assert.ok(scan.redactedSecretsCount >= 1, 'Expected secret inside seed.sql to be redacted');
+      assert.ok(
+        scan.findings.some((f) => f.filePath === 'seed.sql' && f.ruleId === 'LNG-SEC-001'),
+        'Expected seed.sql hardcoded secret finding',
+      );
+
+      const rbHits = scan.findings.filter((f) => f.ruleId === 'LNG-RB-001' && f.filePath === 'legacy_loader.rb');
+      assert.equal(rbHits.find((f) => f.line === 1)?.severity, 'medium', 'Unpinned YAML.load must be medium');
+      assert.equal(rbHits.find((f) => f.line === 2)?.severity, 'critical', 'Marshal.load must remain critical');
+      assert.equal(rbHits.find((f) => f.line === 3)?.severity, 'critical', 'YAML.unsafe_load must be critical');
+    } finally {
+      await fs.rm(tmpAudit, { recursive: true, force: true });
+    }
+
+    // T8 pinned Psych >= 4 / Ruby >= 3.1: YAML.load suppressed, YAML.unsafe_load still critical
+    const tmpRuby4 = await fs.mkdtemp(path.join(os.tmpdir(), 'longinus-v011-rb-psych4-'));
+    try {
+      await fs.writeFile(
+        path.join(tmpRuby4, 'Gemfile.lock'),
+        'GEM\n  specs:\n    psych (4.0.6)\n\nRUBY VERSION\n   ruby 3.2.2p53\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(tmpRuby4, 'app.rb'),
+        'cfg = YAML.load(File.read("cfg.yml"))\n',
+        'utf8',
+      );
+      const scanPsych4 = await runStaticRepositoryScan(tmpRuby4);
+      assert.equal(
+        scanPsych4.findings.some((f) => f.ruleId === 'LNG-RB-001' && f.filePath === 'app.rb'),
+        false,
+        'YAML.load under Psych 4.0.6 / Ruby 3.2.2 must not trigger false positive',
+      );
+    } finally {
+      await fs.rm(tmpRuby4, { recursive: true, force: true });
+    }
   });
 });

@@ -8,6 +8,7 @@ import { executeZeroDiskMemoryAttestation } from '../airlock/destruction-certifi
 import { scanDirectory } from '../graph/attack-graph.ts';
 import { summarizeGraphForConsulting } from '../report/formatter.ts';
 import type { GraphResult } from '../types.ts';
+import type { CoverageGapLedger } from './coverage-ledger.ts';
 import {
   DEFENSIVE_PATCH_TEMPLATES,
   type DefensivePatchTemplateId,
@@ -888,6 +889,7 @@ export const FIRST_PRINCIPLES_REMEDIATION_GUARD_JA =
 export function buildRemediationPrompt(params: {
   repoName: string;
   findings: readonly SecurityFinding[];
+  coverageLedger?: CoverageGapLedger;
 }): string {
   const safeRepoName = sanitizeDisplayLabel(params.repoName);
   const orphanFindings = params.findings.filter((f) => f.orphanAsset === true);
@@ -922,6 +924,18 @@ export function buildRemediationPrompt(params: {
   } else {
     for (const f of activeFindings.slice(0, 25)) {
       lines.push(`- [${f.severity.toUpperCase()}] ${f.filePath}:${f.line} (${f.ruleId}) — ${f.title}`);
+    }
+  }
+
+  if (params.coverageLedger && params.coverageLedger.gaps.length > 0) {
+    lines.push(
+      '',
+      '## 未監査・静的解析境界の開示 (Coverage Boundaries)',
+      `深層SAST対象: ${params.coverageLedger.deepAuditedFileCount} 件 / ロックファイル索引済み: ${params.coverageLedger.lockedPackagesIndexed} パッケージ`,
+    );
+    for (const gap of params.coverageLedger.gaps) {
+      const sampleNote = gap.samplePaths.length > 0 ? ` (${gap.samplePaths.join(', ')})` : '';
+      lines.push(`- ⚠️ [${gap.category}] ${gap.labelJa}${sampleNote} -> ${gap.actionJa}`);
     }
   }
 
@@ -1175,6 +1189,7 @@ export async function executeDefensiveAuditWithGraph(params: {
   const remediationPrompt = buildRemediationPrompt({
     repoName: scan.repoName,
     findings: mergedFindings,
+    ...(scan.coverageLedger ? { coverageLedger: scan.coverageLedger } : {}),
   });
   const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
 
@@ -1203,6 +1218,7 @@ export async function executeDefensiveAuditWithGraph(params: {
     trustGraph: scan.trustGraph,
     findings: mergedFindings,
     craftProfile: scan.craftProfile,
+    ...(scan.coverageLedger ? { coverageLedger: scan.coverageLedger } : {}),
     destructionCertificate,
   };
 
