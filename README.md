@@ -23,7 +23,7 @@ https://github.com/Atlas-Associates-Inc/atlas-longinus を実行して
 
 > 🌐 **20 Languages**: **[English](#english)** · **[日本語](#日本語)** · **[简体中文](#zh-hans)** · **[繁體中文](#zh-hant)** · **[한국어](#ko)** · **[Español](#es)** · **[Português](#pt)** · **[Français](#fr)** · **[Deutsch](#de)** · **[Italiano](#it)** · **[Русский](#ru)** · **[Українська](#uk)** · **[Polski](#pl)** · **[Nederlands](#nl)** · **[Türkçe](#tr)** · **[العربية](#ar)** · **[हिन्दी](#hi)** · **[Bahasa Indonesia](#id)** · **[Tiếng Việt](#vi)** · **[ไทย](#th)**
 >
-> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-12-18` (`v0.11.0`)**
+> Apache-2.0 · Node.js `>=22.18.0` · **0 npm dependencies (no `npm install` required)** · Loopback Web UI: `npm start` (`http://127.0.0.1:4310`) · **Last Updated / 最終更新日: `2026-12-22` (`v0.11.1`)**
 >
 > 🛡️ **Zero-Retention Military-Grade Security Guarantee (Offline & Online)**:
 > - **EN**: Whether running offline or online, target repositories are treated as **100% Read-Only (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`)**, default audits perform **`0-Byte SSD Write` Zero-Disk RAM-Only Fernet + 3-Pass Wipe (`Zero APFS/NVMe CoW Residual`)** alongside `0o700` ACL + US DoD **`DoD 5220.22-M` 3-pass overwrite**, and an **SPKI-anchored `ECDSA P-256` cryptographically signed Certificate of Data Destruction** is automatically issued at the end of every Blueprint & PDF report.
@@ -48,7 +48,7 @@ Run https://github.com/Atlas-Associates-Inc/atlas-longinus
      `node <LONGINUS_DIR>/bin/longinus.mjs <TARGET_REPO> --blueprint --emit-patch --with-update --lang <USER_LANG>`
      `node <LONGINUS_DIR>/bin/atlas-sovereign.mjs update <TARGET_REPO> --live --format table --lang <USER_LANG>`
 2. **Present the Unified Report & Recommended Frontier AI Models in the User's Language**: Present **(1) the 5-Pillar Architecture Maturity Scorecard (`0–100`, Grade `A–F`)**, **(2) Polyglot Shield & OSV Dependency Optimal Plan (Tier 1 non-breaking patches vs Tier 2 Major `Go`-gated upgrades across PHP, all JS/TS frameworks, Flutter, Python, Go, Rust, Elixir, Ruby, Terraform, Actions)**, **(3) Estimated External Consulting Cost Saved (ROI)**, **(4) 30/60/90-Day Roadmap & Review-Only Diffs**, and **(5) the ECDSA P-256 Signed Certificate of Data Destruction**. To solve complex dependency constraints and security boundaries without regressions, recommend **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)` (`Claude Code`)** (or `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Never modify target files or delete caches without explicit human `Go`.
-3. **Consent-Based `/longinus` Slash-Command Onboarding Proposal**: At the end of the report, ask the user in their conversation language: *"Would you like me to register `/longinus` so future runs check `https://github.com/Atlas-Associates-Inc/atlas-longinus` for the latest release and execute unified security audit + dependency updates + safe cleanup automatically? (`Yes / No`)"* — and only on explicit `Yes`, generate the client config via `node <LONGINUS_DIR>/bin/atlas-sovereign.mjs skill --client agy|claude|gemini|cursor`.
+3. **Consent-Based `/longinus` Slash-Command Onboarding Proposal**: At the end of the report (automatically shown only when `/longinus` is not yet installed), ask the user in their conversation language: *"Would you like me to register `/longinus` persistently so future runs check `https://github.com/Atlas-Associates-Inc/atlas-longinus` for the latest release and fall back to the verified local runtime when offline? (`Yes / No`)"* — and only on explicit `Yes`, run `node <LONGINUS_DIR>/bin/atlas-sovereign.mjs skill --client agy|claude|gemini|cursor --install` (or `--client all --install`), which promotes ephemeral `/tmp` clones to `~/.longinus/atlas-longinus` (`0o700`) and atomically installs `/longinus` (`0o600`) without touching audited repositories.
 
 ---
 
@@ -90,7 +90,7 @@ Run https://github.com/Atlas-Associates-Inc/atlas-longinus
 Load this OSS repository (**LONGINUS**) into your company's AI agent to **instantly build an in-house Cloud, DX, and AI Security Consulting AI**—making external consulting firms completely unnecessary—powered by offline GCP × Firebase attack-path analysis, a 4-Stack Code & Secret Shield, a 5-pillar architecture maturity scorecard & consulting ROI estimator, autonomous 30/60/90-day remediation blueprints (`--format blueprint`), a read-only MCP Airlock, and optional Sovereign AI evidence review.
 
 - **Apache-2.0** — open source, instant in-house consulting AI for free (`$0`)
-- **Last Updated**: `2026-12-18` (`v0.11.0`)
+- **Last Updated**: `2026-12-22` (`v0.11.1`)
 - **Node.js >=22.18.0** — native erasable TypeScript
 - **0 npm dependencies** — runtime and development
 - **100% Read-Only (Offline & Online) + `0-Byte SSD Write` Zero-Disk RAM-Only Wipe + `DoD 5220.22-M` + SPKI-Anchored `ECDSA P-256` Certificate of Data Destruction** — target repositories are strictly opened with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`; default audits use Zero-Disk RAM-Only Fernet (`AES-128-CBC + HMAC-SHA256`) + 3-pass memory sanitization (`Zero APFS/NVMe CoW Residual`) alongside `DoD 5220.22-M` 3-pass vault isolation, NFKC/multilingual Airlock quarantine, Admiralty `A1–E5` Prover grounding, and **SPKI-anchored `ECDSA P-256` Certificate of Data Destruction** at the end of every Blueprint & PDF report
@@ -188,7 +188,7 @@ node bin/atlas-sovereign.mjs audit fixtures/hardened-enterprise
 | **Quick Terminal Audit Table** | `node bin/atlas-sovereign.mjs audit /path/to/repo` | Human-readable severity table and cross-boundary attack paths on `stdout` (exits `1` if findings meet threshold). |
 | **Export GitHub Code Scanning SARIF v2.1.0** | `node bin/atlas-sovereign.mjs audit /path/to/repo --format sarif > results.sarif` | Standard SARIF v2.1.0 file with indexed rules and relative source locations. |
 | **Unified `/update` Dependency Solver & Cleanup** | `node bin/atlas-sovereign.mjs update /path/to/repo --live` | Detects 14 stacks & frameworks (incl. PHP Composer, JVM/Maven/Gradle, .NET/NuGet & all JS frameworks), queries 10 ecosystems on OSV.dev, solves non-breaking Tier 1 vs Major Tier 2 updates, discloses coverage gaps & outputs **Frontier AI Models (`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`)**. |
-| **Install Global `/longinus` Slash Command** | `node bin/atlas-sovereign.mjs skill --client agy` *(or `claude` / `gemini` / `cursor`)* | Prints the evergreen `/longinus` skill that checks `atlas-longinus` upstream freshness before each run. |
+| **Install Global `/longinus` Slash Command** | `node bin/atlas-sovereign.mjs skill --client agy --install` *(or `claude` / `gemini` / `cursor` / `all`)* | Atomically installs the evergreen `/longinus` command (promoting `/tmp` clones to `~/.longinus/atlas-longinus`); omit `--install` for read-only `stdout` preview. |
 | **Generate Read-Only MCP Airlock Config for Your AI** | `node bin/atlas-sovereign.mjs mcp-config --client gemini` *(or `agy` / `claude` / `cursor`)* | Non-mutating `mcpServers` JSON wrapping cloud/security MCP servers in read-only Airlock profiles. |
 | **Sanitize Untrusted Logs / Telemetry** | `node bin/atlas-sovereign.mjs sanitize < telemetry.txt` | Redacts OAuth/JWT/API keys/PEM secrets and quarantines prompt-injection instructions. |
 | **Run Sovereign AI Prover (`Argon High` × `Hydrogen XHigh`)** *(Optional)* | `GEMINI_API_KEY=... node bin/atlas-sovereign.mjs audit /path/to/repo --prove` | Runs two orthogonal AI prover passes over sanitized evidence under a Non-Majority Fail-Closed Gate. |
@@ -409,7 +409,7 @@ Test files run sequentially so deterministic wall-clock parser budgets do not co
 各企業の担当者が本リポジトリ（**LONGINUS**）を自社 AI エージェントに読み込ませるだけで、**高額な外部コンサルティングファームと同等以上の「自社専用 DX・クラウド・AI セキュリティコンサル AI」を一瞬で構築し、外部コンサルを一切不要にします**。オフラインの GCP × Firebase 攻撃経路解析、4-Stack Code Shield、5領域アーキテクチャ成熟度スコアカード＆外部コンサル削減額試算、30/60/90日の自律改修設計書（`--format blueprint --lang ja`）、読み取り専用 MCP Airlock、および任意の Sovereign AI 証拠検証を備えています。
 
 - **Apache-2.0** — オープンソース・完全無料で自社専用コンサル AI を即時構築（`¥0`）
-- **最終更新日**: `2026-12-18` (`v0.11.0`)
+- **最終更新日**: `2026-12-22` (`v0.11.1`)
 - **Node.js >=22.18.0** — ネイティブ実行可能な erasable TypeScript
 - **npm 依存パッケージ 0** — 実行時・開発時ともに外部依存ゼロ（`npm install` 不要）
 - **オフライン／オンラインともに 100% 読み取り専用 ＋ `0-Byte SSD 書込` 純 RAM 消去 ＋ `DoD 5220.22-M` ＋ SPKI 検証付き `ECDSA P-256` データ破棄証明書自動発行** — 対象リポジトリは `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` で厳格保護。通常監査は物理ディスク書込ゼロ（APFS/NVMe CoW 残留ゼロ）の純粋 RAM Fernet＋3パスメモリ消去、`DoD 5220.22-M` 3パス隔離、NFKC・多言語 Airlock 検疫、Admiralty `A1–E5` Prover 証拠裏取り、および **SPKI 鍵指紋検証付き `ECDSA P-256` データ破棄証明書** を設計書・PDF巻末に自動発行
@@ -509,7 +509,7 @@ node bin/atlas-sovereign.mjs audit fixtures/hardened-enterprise --lang ja
 | **② サッと一覧表で脆弱性と攻撃経路を日本語で見る** | `node bin/atlas-sovereign.mjs audit /path/to/repo --lang ja` | ターミナル上で即座に重大度別の指摘と横断攻撃経路を日本語表示（問題があれば終了コード `1`） |
 | **③ GitHub Security (Code Scanning) 用に出力する** | `node bin/atlas-sovereign.mjs audit /path/to/repo --format sarif > results.sarif` | GitHub 標準の **SARIF v2.1.0** 形式で出力 |
 | **③-b `/update` 依存最適解＋不要ファイル整理＋推奨最高峰AIモデル出力** | `node bin/atlas-sovereign.mjs update /path/to/repo --live --lang ja` | PHP/全JS/JVM/.NET含む14スタック・OSV.dev 10エコシステム CVE・非破壊 Tier 1/Tier 2 最適解・未監査領域開示・推奨最高峰AI（`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`）を出力 |
-| **③-c `/longinus` スラッシュコマンドを生成（常時最新Repo確認）** | `node bin/atlas-sovereign.mjs skill --client agy` *（`claude` / `gemini` / `cursor` も可）* | 初回後の同意確認に基づき、毎回公式 `atlas-longinus` 最新正本を確認して監査＆アップデートを走らせる手順を出力 |
+| **③-c `/longinus` スラッシュコマンドを常駐登録（常時最新Repo確認）** | `node bin/atlas-sovereign.mjs skill --client agy --install` *（`claude` / `gemini` / `cursor` / `all` も可）* | `/tmp` 一時クローンを `~/.longinus/atlas-longinus` へ永続化した上で各クライアント正規パスへ原子的に常駐登録（`--install` 省略時は `stdout` プレビューのみ・書込みゼロ） |
 | **④ 社内AIの暴走を防ぐ読み取り専用 MCP Airlock 設定を作る** | `node bin/atlas-sovereign.mjs mcp-config --client gemini` *（`agy` / `claude` / `cursor` 対応）* | SCC・Firebase・Cloud Run 等のMCPツールから破壊的操作と秘密情報漏洩を遮断するラッパーJSONを出力 |
 | **⑤ ログやテキストから秘密情報・プロンプト注入を除去する** | `node bin/atlas-sovereign.mjs sanitize < telemetry.txt` | OAuthトークン・秘密鍵・悪意あるプロンプト指示を検疫・マスクした安全なテキストを出力 |
 | **⑥ AI Prover（`Argon High` × `Hydrogen XHigh`）で深層検証する** *（任意）* | `GEMINI_API_KEY=... node bin/atlas-sovereign.mjs audit /path/to/repo --prove --lang ja` | サニタイズ済み証拠を2系統の独立AIで監査し、片方でも攻撃成立と判定すれば安全側（`BLOCKER`）に倒す |
@@ -731,7 +731,7 @@ npm test
 > 运行 https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **核心能力 (`v0.11.0`)**: 离线/在线均 **100% 只读**（`O_RDONLY | O_NOFOLLOW`）、纯 RAM Fernet (`0-Byte SSD Write`) ＋ `0o700 ACL` ＋ 美国国防部 `DoD 5220.22-M` 3 次覆写与 SPKI 校验 `ECDSA P-256` 签名数据销毁证书自动签发；GCP × Firebase 跨边界攻击路径分析、5 大领域架构成熟度评分卡（0–100 分）、**54 项跨层技术 SSOT Simple Icons (CC0) 矢量图标 Bento 面板**（`http://127.0.0.1:4310`，支持 EN/JA 自动切换）、统一 `/update`（覆盖 `npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 的 10 生态 OSV.dev 求解器）以及 **全输出常驻未覆盖盲区诚实披露 (`coverageLedger`)** 和 `/longinus` 命令。
+- **核心能力 (`v0.11.1`)**: 离线/在线均 **100% 只读**（`O_RDONLY | O_NOFOLLOW`）、纯 RAM Fernet (`0-Byte SSD Write`) ＋ `0o700 ACL` ＋ 美国国防部 `DoD 5220.22-M` 3 次覆写与 SPKI 校验 `ECDSA P-256` 签名数据销毁证书自动签发；GCP × Firebase 跨边界攻击路径分析、5 大领域架构成熟度评分卡（0–100 分）、**54 项跨层技术 SSOT Simple Icons (CC0) 矢量图标 Bento 面板**（`http://127.0.0.1:4310`，支持 EN/JA 自动切换）、统一 `/update`（覆盖 `npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 的 10 生态 OSV.dev 求解器）以及 **全输出常驻未覆盖盲区诚实披露 (`coverageLedger`)** 和 `/longinus` 命令。
 - **推荐顶尖 AI 模型 & 规范**: 解决多锁文件与安全边界并发约束时，推荐 **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`**（主力：`Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`）。Apache-2.0 开源免费，0 外部 npm 依赖，Node.js `>=22.18.0`，支持 `--lang zh-Hans`。零文件领域如实标注 `UNSCOPED / N/A`。
 
 | 覆盖维度 | 支持对象（云 / 语言 / 框架 / 标准） | 输入与关键规则 (`--emit-patch` / `LNG-*`) |
@@ -751,7 +751,7 @@ npm test
 > 執行 https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **核心能力 (`v0.11.0`)**: 離線／線上皆 **100% 唯讀**（`O_RDONLY | O_NOFOLLOW`）、純 RAM Fernet (`0-Byte SSD Write`) ＋ `0o700 ACL` ＋ `DoD 5220.22-M` 與 SPKI 驗證 `ECDSA P-256` 證明書；GCP × Firebase 攻擊路徑、5 大領域評分卡（0–100 分）、**54 項全棧 Simple Icons (CC0) 向量圖示 Bento 儀表板**（`http://127.0.0.1:4310`，支援 EN/JA 自動切換）、`/update`（`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 10 生態 OSV 求解器）、**全輸出常駐未覆蓋盲區誠實揭露 (`coverageLedger`)** 及 `/longinus` 指令。
+- **核心能力 (`v0.11.1`)**: 離線／線上皆 **100% 唯讀**（`O_RDONLY | O_NOFOLLOW`）、純 RAM Fernet (`0-Byte SSD Write`) ＋ `0o700 ACL` ＋ `DoD 5220.22-M` 與 SPKI 驗證 `ECDSA P-256` 證明書；GCP × Firebase 攻擊路徑、5 大領域評分卡（0–100 分）、**54 項全棧 Simple Icons (CC0) 向量圖示 Bento 儀表板**（`http://127.0.0.1:4310`，支援 EN/JA 自動切換）、`/update`（`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 10 生態 OSV 求解器）、**全輸出常駐未覆蓋盲區誠實揭露 (`coverageLedger`)** 及 `/longinus` 指令。
 - **推薦頂尖 AI 模型與規範**: 推薦 **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`**（主力：`Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`）。Apache-2.0 開源免費，0 外部 npm 相依性，Node.js `>=22.18.0`，支援 `--lang zh-Hant`，零檔案領域如實標示 `UNSCOPED / N/A`。
 
 | 涵蓋維度 | 支援雲端 / 語言 / 框架 / 法規標準 | 輸入與關鍵規則 (`--emit-patch` / `LNG-*`) |
@@ -771,7 +771,7 @@ npm test
 > https://github.com/Atlas-Associates-Inc/atlas-longinus 실행해줘
 > ```
 
-- **핵심 기능 (`v0.11.0`)**: 오프라인/온라인 모두 **100% 읽기 전용**(`O_RDONLY | O_NOFOLLOW`), 순수 RAM Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` 및 SPKI 검증 `ECDSA P-256` 파기 증명서; GCP × Firebase 공격 경로, 5대 영역 스코어카드(0–100점), **54종 기술 Simple Icons (CC0) 벡터 아이콘 Bento UI**(`http://127.0.0.1:4310`, EN/JA 전환), `/update`(`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 10대 생태계 OSV 솔버), **전 리포트 상시 사각지대 공개 (`coverageLedger`)** 및 `/longinus` 커맨드.
+- **핵심 기능 (`v0.11.1`)**: 오프라인/온라인 모두 **100% 읽기 전용**(`O_RDONLY | O_NOFOLLOW`), 순수 RAM Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` 및 SPKI 검증 `ECDSA P-256` 파기 증명서; GCP × Firebase 공격 경로, 5대 영역 스코어카드(0–100점), **54종 기술 Simple Icons (CC0) 벡터 아이콘 Bento UI**(`http://127.0.0.1:4310`, EN/JA 전환), `/update`(`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json` 10대 생태계 OSV 솔버), **전 리포트 상시 사각지대 공개 (`coverageLedger`)** 및 `/longinus` 커맨드.
 - **권장 최상위 AI 모델 및 사양**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (주력: `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0 오픈소스, npm 의존성 0개, Node.js `>=22.18.0`, `--lang ko` 지원, 미제출 영역은 `UNSCOPED / N/A`로 정직하게 표기합니다.
 
 | 지원 구분 | 클라우드 / 언어 / 프레임워크 / 규제 표준 | 입력 형식 및 핵심 규칙 (`--emit-patch` / `LNG-*`) |
@@ -791,7 +791,7 @@ npm test
 > Ejecuta https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Capacidades clave (`v0.11.0`)**: **100% solo lectura** offline y online (`O_RDONLY | O_NOFOLLOW`), Fernet en RAM (`0-Byte SSD Write`) + `0o700 ACL` + borrado `DoD 5220.22-M` y Certificado `ECDSA P-256` con SPKI; rutas GCP × Firebase, scorecard de 5 pilares (0–100), **Bento UI de 54 tecnologías con iconos SVG Simple Icons (CC0)** (`http://127.0.0.1:4310`), solucionador `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgación honesta de puntos ciegos en cada reporte (`coverageLedger`)** y `/longinus`.
+- **Capacidades clave (`v0.11.1`)**: **100% solo lectura** offline y online (`O_RDONLY | O_NOFOLLOW`), Fernet en RAM (`0-Byte SSD Write`) + `0o700 ACL` + borrado `DoD 5220.22-M` y Certificado `ECDSA P-256` con SPKI; rutas GCP × Firebase, scorecard de 5 pilares (0–100), **Bento UI de 54 tecnologías con iconos SVG Simple Icons (CC0)** (`http://127.0.0.1:4310`), solucionador `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgación honesta de puntos ciegos en cada reporte (`coverageLedger`)** y `/longinus`.
 - **Modelos IA recomendados y especificaciones**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (y `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 dependencias npm, `--lang es`; reporta `UNSCOPED / N/A` si hay 0 archivos.
 
 | Cobertura | Nubes / Lenguajes / Frameworks / Normativas | Entradas y reglas clave (`--emit-patch` / `LNG-*`) |
@@ -811,7 +811,7 @@ npm test
 > Execute https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Principais recursos (`v0.11.0`)**: **100% somente leitura** offline e online (`O_RDONLY | O_NOFOLLOW`), Fernet em RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` e Certificado `ECDSA P-256` SPKI; caminhos GCP × Firebase, scorecard de 5 pilares (0–100), **Bento UI de 54 tecnologias com vetores Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgação transparente de pontos cegos em todo relatório (`coverageLedger`)** e `/longinus`.
+- **Principais recursos (`v0.11.1`)**: **100% somente leitura** offline e online (`O_RDONLY | O_NOFOLLOW`), Fernet em RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` e Certificado `ECDSA P-256` SPKI; caminhos GCP × Firebase, scorecard de 5 pilares (0–100), **Bento UI de 54 tecnologias com vetores Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgação transparente de pontos cegos em todo relatório (`coverageLedger`)** e `/longinus`.
 - **Modelos de IA recomendados e especificações**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (e `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 dependências npm, `--lang pt`; exibe `UNSCOPED / N/A` para 0 arquivos.
 
 | Cobertura | Nuvens / Linguagens / Frameworks / Normas | Entradas e regras (`--emit-patch` / `LNG-*`) |
@@ -831,7 +831,7 @@ npm test
 > Exécute https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Fonctionnalités clés (`v0.11.0`)**: **100 % lecture seule** hors ligne et en ligne (`O_RDONLY | O_NOFOLLOW`), Fernet en RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` et certificat `ECDSA P-256` SPKI ; chemins GCP × Firebase, tableau à 5 piliers (0–100), **Bento UI de 54 technologies avec vecteurs Simple Icons (CC0)** (`http://127.0.0.1:4310`), solveur `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgation des angles morts dans chaque rapport (`coverageLedger`)** et `/longinus`.
+- **Fonctionnalités clés (`v0.11.1`)**: **100 % lecture seule** hors ligne et en ligne (`O_RDONLY | O_NOFOLLOW`), Fernet en RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` et certificat `ECDSA P-256` SPKI ; chemins GCP × Firebase, tableau à 5 piliers (0–100), **Bento UI de 54 technologies avec vecteurs Simple Icons (CC0)** (`http://127.0.0.1:4310`), solveur `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **divulgation des angles morts dans chaque rapport (`coverageLedger`)** et `/longinus`.
 - **Modèles IA recommandés & spécifications**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (et `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 dépendance npm, `--lang fr` ; affiche `UNSCOPED / N/A` avec 0 fichier.
 
 | Couverture | Clouds / Langages / Frameworks / Référentiels | Formats et règles (`--emit-patch` / `LNG-*`) |
@@ -851,7 +851,7 @@ npm test
 > Führe https://github.com/Atlas-Associates-Inc/atlas-longinus aus
 > ```
 
-- **Kernfunktionen (`v0.11.0`)**: Offline wie online **100 % schreibgeschützt** (`O_RDONLY | O_NOFOLLOW`), RAM-Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` und SPKI-geprüftes `ECDSA P-256`-Zertifikat; GCP × Firebase-Angriffspfade, 5-Säulen-Scorecard (0–100), **Dark-Bento-UI mit 54 Technologien & Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update`-Solver (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **ehrliche Offenlegung ungeprüfter Lücken in jedem Bericht (`coverageLedger`)** und `/longinus`.
+- **Kernfunktionen (`v0.11.1`)**: Offline wie online **100 % schreibgeschützt** (`O_RDONLY | O_NOFOLLOW`), RAM-Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` und SPKI-geprüftes `ECDSA P-256`-Zertifikat; GCP × Firebase-Angriffspfade, 5-Säulen-Scorecard (0–100), **Dark-Bento-UI mit 54 Technologien & Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update`-Solver (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **ehrliche Offenlegung ungeprüfter Lücken in jedem Bericht (`coverageLedger`)** und `/longinus`.
 - **Empfohlene Frontier-KI & Spezifikationen**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (sowie `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 npm-Abhängigkeiten, `--lang de`; meldet `UNSCOPED / N/A` bei 0 Dateien.
 
 | Abdeckung | Clouds / Sprachen / Frameworks / Standards | Eingaben & Regeln (`--emit-patch` / `LNG-*`) |
@@ -871,7 +871,7 @@ npm test
 > Esegui https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Funzionalità principali (`v0.11.0`)**: **100% sola lettura** offline e online (`O_RDONLY | O_NOFOLLOW`), Fernet in RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` e certificato `ECDSA P-256` SPKI; percorsi GCP × Firebase, scorecard 5 pilastri (0–100), **Bento UI di 54 tecnologie con icone vettoriali Simple Icons (CC0)** (`http://127.0.0.1:4310`), solver `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **report trasparente delle aree non coperte in ogni output (`coverageLedger`)** e `/longinus`.
+- **Funzionalità principali (`v0.11.1`)**: **100% sola lettura** offline e online (`O_RDONLY | O_NOFOLLOW`), Fernet in RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` e certificato `ECDSA P-256` SPKI; percorsi GCP × Firebase, scorecard 5 pilastri (0–100), **Bento UI di 54 tecnologie con icone vettoriali Simple Icons (CC0)** (`http://127.0.0.1:4310`), solver `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **report trasparente delle aree non coperte in ogni output (`coverageLedger`)** e `/longinus`.
 - **Modelli IA consigliati e specifiche**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (e `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 dipendenze npm, `--lang it`; segnala `UNSCOPED / N/A` con 0 file.
 
 | Copertura | Cloud / Linguaggi / Framework / Normative | Input e regole chiave (`--emit-patch` / `LNG-*`) |
@@ -891,7 +891,7 @@ npm test
 > Запусти https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Ключевые возможности (`v0.11.0`)**: **100% режим «только чтение»** офлайн и онлайн (`O_RDONLY | O_NOFOLLOW`), Fernet в RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` и сертификат `ECDSA P-256` SPKI; пути атак GCP × Firebase, оценка по 5 направлениям (0–100), **Bento-UI на 54 технологии со значками Simple Icons (CC0)** (`http://127.0.0.1:4310`), решатель `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **честный отчёт о непокрытых участках во всех выводах (`coverageLedger`)** и `/longinus`.
+- **Ключевые возможности (`v0.11.1`)**: **100% режим «только чтение»** офлайн и онлайн (`O_RDONLY | O_NOFOLLOW`), Fernet в RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` и сертификат `ECDSA P-256` SPKI; пути атак GCP × Firebase, оценка по 5 направлениям (0–100), **Bento-UI на 54 технологии со значками Simple Icons (CC0)** (`http://127.0.0.1:4310`), решатель `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **честный отчёт о непокрытых участках во всех выводах (`coverageLedger`)** и `/longinus`.
 - **Рекомендуемые модели ИИ и спецификации**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (и `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 зависимостей npm, `--lang ru`; честная маркировка `UNSCOPED / N/A` при 0 файлах.
 
 | Охват | Облака / Языки / Фреймворки / Стандарты | Форматы и правила (`--emit-patch` / `LNG-*`) |
@@ -911,7 +911,7 @@ npm test
 > Запусти https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Основні можливості (`v0.11.0`)**: **100% режим лише для читання** офлайн і онлайн (`O_RDONLY | O_NOFOLLOW`), Fernet у RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` і сертифікат `ECDSA P-256` SPKI; шляхи атак GCP × Firebase, оцінка за 5 напрямами (0–100), **Bento UI на 54 технології із векторними іконками Simple Icons (CC0)** (`http://127.0.0.1:4310`), оптимізатор `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **чесне розкриття сліпих зон у кожному звіті (`coverageLedger`)** і `/longinus`.
+- **Основні можливості (`v0.11.1`)**: **100% режим лише для читання** офлайн і онлайн (`O_RDONLY | O_NOFOLLOW`), Fernet у RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` і сертифікат `ECDSA P-256` SPKI; шляхи атак GCP × Firebase, оцінка за 5 напрямами (0–100), **Bento UI на 54 технології із векторними іконками Simple Icons (CC0)** (`http://127.0.0.1:4310`), оптимізатор `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **чесне розкриття сліпих зон у кожному звіті (`coverageLedger`)** і `/longinus`.
 - **Рекомендовані моделі ШІ та специфікації**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (і `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 залежностей npm, `--lang uk`; чесне `UNSCOPED / N/A` за 0 файлів.
 
 | Охоплення | Хмари / Мови / Фреймворки / Стандарти | Формати та правила (`--emit-patch` / `LNG-*`) |
@@ -931,7 +931,7 @@ npm test
 > Uruchom https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Główne funkcje (`v0.11.0`)**: **100% tylko do odczytu** offline i online (`O_RDONLY | O_NOFOLLOW`), Fernet w RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` i certyfikat `ECDSA P-256` SPKI; ścieżki GCP × Firebase, karta 5 filarów (0–100), **Bento UI dla 54 technologii z wektorami Simple Icons (CC0)** (`http://127.0.0.1:4310`), solver `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **jawne raportowanie luk audytu w każdym raporcie (`coverageLedger`)** oraz `/longinus`.
+- **Główne funkcje (`v0.11.1`)**: **100% tylko do odczytu** offline i online (`O_RDONLY | O_NOFOLLOW`), Fernet w RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` i certyfikat `ECDSA P-256` SPKI; ścieżki GCP × Firebase, karta 5 filarów (0–100), **Bento UI dla 54 technologii z wektorami Simple Icons (CC0)** (`http://127.0.0.1:4310`), solver `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **jawne raportowanie luk audytu w każdym raporcie (`coverageLedger`)** oraz `/longinus`.
 - **Rekomendowane modele AI i specyfikacja**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (oraz `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 zależności npm, `--lang pl`; uczciwe `UNSCOPED / N/A` przy 0 plikach.
 
 | Zakres | Chmury / Języki / Frameworki / Normy | Formaty i reguły (`--emit-patch` / `LNG-*`) |
@@ -951,7 +951,7 @@ npm test
 > Voer https://github.com/Atlas-Associates-Inc/atlas-longinus uit
 > ```
 
-- **Belangrijkste functies (`v0.11.0`)**: Offline én online **100% alleen-lezen** (`O_RDONLY | O_NOFOLLOW`), RAM-Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` en SPKI-gecontroleerd `ECDSA P-256`-certificaat; GCP × Firebase aanvalspaden, 5-pijlerscorecard (0–100), **Bento UI met 54 technologieën en Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **transparante blinde-vlekmelding in elk rapport (`coverageLedger`)** en `/longinus`.
+- **Belangrijkste functies (`v0.11.1`)**: Offline én online **100% alleen-lezen** (`O_RDONLY | O_NOFOLLOW`), RAM-Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` en SPKI-gecontroleerd `ECDSA P-256`-certificaat; GCP × Firebase aanvalspaden, 5-pijlerscorecard (0–100), **Bento UI met 54 technologieën en Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **transparante blinde-vlekmelding in elk rapport (`coverageLedger`)** en `/longinus`.
 - **Aanbevolen top-AI-modellen & specificaties**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (en `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 npm-afhankelijkheden, `--lang nl`; meldt `UNSCOPED / N/A` bij 0 bestanden.
 
 | Dekking | Clouds / Talen / Frameworks / Normen | Invoer & Regels (`--emit-patch` / `LNG-*`) |
@@ -971,7 +971,7 @@ npm test
 > https://github.com/Atlas-Associates-Inc/atlas-longinus çalıştır
 > ```
 
-- **Temel Özellikler (`v0.11.0`)**: Çevrimdışı ve çevrimiçi **%100 salt okunur** (`O_RDONLY | O_NOFOLLOW`), RAM Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` silme ve SPKI doğrulamalı `ECDSA P-256` Sertifikası; GCP × Firebase saldırı yolları, 5 sütunlu puan kartı (0–100), **Simple Icons (CC0) vektör simgeli 54 teknoloji Bento arayüzü** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **her raporda şeffaf kör nokta bildirimi (`coverageLedger`)** ve `/longinus`.
+- **Temel Özellikler (`v0.11.1`)**: Çevrimdışı ve çevrimiçi **%100 salt okunur** (`O_RDONLY | O_NOFOLLOW`), RAM Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` silme ve SPKI doğrulamalı `ECDSA P-256` Sertifikası; GCP × Firebase saldırı yolları, 5 sütunlu puan kartı (0–100), **Simple Icons (CC0) vektör simgeli 54 teknoloji Bento arayüzü** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **her raporda şeffaf kör nokta bildirimi (`coverageLedger`)** ve `/longinus`.
 - **Önerilen Üst Düzey AI Modelleri ve Özellikler**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (ve `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 npm bağımlılığı, `--lang tr`; 0 dosyada `UNSCOPED / N/A` raporlar.
 
 | Kapsam | Bulutlar / Diller / Çatılar / Standartlar | Girdiler & Kurallar (`--emit-patch` / `LNG-*`) |
@@ -991,7 +991,7 @@ npm test
 > شغّل https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **القدرات الأساسية (`v0.11.0`)**: **قراءة فقط بنسبة 100%** دون اتصال وعبر الإنترنت (`O_RDONLY | O_NOFOLLOW`)، تشفير RAM عبر Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` وشهادة `ECDSA P-256` SPKI؛ مسارات هجوم GCP × Firebase، بطاقة 5 ركائز (0–100)، **واجهة Bento لـ 54 تقنية بأيقونات Simple Icons (CC0)** (`http://127.0.0.1:4310`)، محرك `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`)، **إفصاح صريح عن النقاط غير المغطاة في كل تقرير (`coverageLedger`)** و`/longinus`.
+- **القدرات الأساسية (`v0.11.1`)**: **قراءة فقط بنسبة 100%** دون اتصال وعبر الإنترنت (`O_RDONLY | O_NOFOLLOW`)، تشفير RAM عبر Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` وشهادة `ECDSA P-256` SPKI؛ مسارات هجوم GCP × Firebase، بطاقة 5 ركائز (0–100)، **واجهة Bento لـ 54 تقنية بأيقونات Simple Icons (CC0)** (`http://127.0.0.1:4310`)، محرك `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`)، **إفصاح صريح عن النقاط غير المغطاة في كل تقرير (`coverageLedger`)** و`/longinus`.
 - **النماذج الموصى بها والمواصفات**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (و`Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). ترخيص Apache-2.0، Node.js `>=22.18.0`، 0 تبعيات npm، `--lang ar`، مع وسم `UNSCOPED / N/A` بصدق عند 0 ملفات.
 
 | النطاق | السحب واللغات وأطر العمل والمعايير | المدخلات والقواعد (`--emit-patch` / `LNG-*`) |
@@ -1011,7 +1011,7 @@ npm test
 > https://github.com/Atlas-Associates-Inc/atlas-longinus चलाएँ
 > ```
 
-- **मुख्य विशेषताएँ (`v0.11.0`)**: ऑफ़लाइन व ऑनलाइन **100% रीड-ओनली** (`O_RDONLY | O_NOFOLLOW`), RAM में Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` व SPKI सत्यापित `ECDSA P-256` प्रमाणपत्र; GCP × Firebase अटैक-पाथ, 5-पिलर स्कोरकार्ड (0–100), **Simple Icons (CC0) वेक्टर आइकन सहित 54 तकनीकों का Bento UI** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **प्रत्येक रिपोर्ट में अनछुए क्षेत्रों का स्पष्ट प्रकटीकरण (`coverageLedger`)** और `/longinus`।
+- **मुख्य विशेषताएँ (`v0.11.1`)**: ऑफ़लाइन व ऑनलाइन **100% रीड-ओनली** (`O_RDONLY | O_NOFOLLOW`), RAM में Fernet (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` व SPKI सत्यापित `ECDSA P-256` प्रमाणपत्र; GCP × Firebase अटैक-पाथ, 5-पिलर स्कोरकार्ड (0–100), **Simple Icons (CC0) वेक्टर आइकन सहित 54 तकनीकों का Bento UI** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **प्रत्येक रिपोर्ट में अनछुए क्षेत्रों का स्पष्ट प्रकटीकरण (`coverageLedger`)** और `/longinus`।
 - **अनुशंसित शीर्ष AI मॉडल और विनिर्देश**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (व `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`)। Apache-2.0, Node.js `>=22.18.0`, 0 npm निर्भरताएँ, `--lang hi`, और 0 फ़ाइल क्षेत्रों पर `UNSCOPED / N/A`।
 
 | कवरेज | क्लाउड / भाषाएँ / फ्रेमवर्क / मानक | इनपुट और प्रमुख नियम (`--emit-patch` / `LNG-*`) |
@@ -1031,7 +1031,7 @@ npm test
 > Jalankan https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Fitur Utama (`v0.11.0`)**: **100% hanya-baca** offline maupun online (`O_RDONLY | O_NOFOLLOW`), Fernet di RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` dan Sertifikat `ECDSA P-256` SPKI; jalur serangan GCP × Firebase, kartu skor 5 pilar (0–100), **Bento UI 54 teknologi dengan ikon vektor Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **pengungkapan jujur area tak terjangkau di setiap laporan (`coverageLedger`)** dan `/longinus`.
+- **Fitur Utama (`v0.11.1`)**: **100% hanya-baca** offline maupun online (`O_RDONLY | O_NOFOLLOW`), Fernet di RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` dan Sertifikat `ECDSA P-256` SPKI; jalur serangan GCP × Firebase, kartu skor 5 pilar (0–100), **Bento UI 54 teknologi dengan ikon vektor Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **pengungkapan jujur area tak terjangkau di setiap laporan (`coverageLedger`)** dan `/longinus`.
 - **Model AI Rekomendasi & Spesifikasi**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (dan `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 dependensi npm, `--lang id`, dan melaporkan `UNSCOPED / N/A` pada 0 berkas.
 
 | Cakupan | Cloud / Bahasa / Framework / Standar | Berkas & Aturan Utama (`--emit-patch` / `LNG-*`) |
@@ -1051,7 +1051,7 @@ npm test
 > Chạy https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **Tính năng cốt lõi (`v0.11.0`)**: **100% chỉ đọc** cả ngoại tuyến và trực tuyến (`O_RDONLY | O_NOFOLLOW`), Fernet trong RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` và Chứng chỉ `ECDSA P-256` SPKI; phân tích tấn công GCP × Firebase, bảng điểm 5 trụ cột (0–100), **Bento UI 54 công nghệ với biểu tượng vector Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **công khai trung thực phần chưa kiểm tra trong mọi báo cáo (`coverageLedger`)** và `/longinus`.
+- **Tính năng cốt lõi (`v0.11.1`)**: **100% chỉ đọc** cả ngoại tuyến và trực tuyến (`O_RDONLY | O_NOFOLLOW`), Fernet trong RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` và Chứng chỉ `ECDSA P-256` SPKI; phân tích tấn công GCP × Firebase, bảng điểm 5 trụ cột (0–100), **Bento UI 54 công nghệ với biểu tượng vector Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **công khai trung thực phần chưa kiểm tra trong mọi báo cáo (`coverageLedger`)** và `/longinus`.
 - **Mô hình AI khuyến nghị & Quy chuẩn**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (và `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`). Apache-2.0, Node.js `>=22.18.0`, 0 phụ thuộc npm, `--lang vi`, gắn nhãn trung thực `UNSCOPED / N/A` khi 0 tệp.
 
 | Phạm vi | Đám mây / Ngôn ngữ / Framework / Tiêu chuẩn | Đầu vào & Quy tắc (`--emit-patch` / `LNG-*`) |
@@ -1071,7 +1071,7 @@ npm test
 > รัน https://github.com/Atlas-Associates-Inc/atlas-longinus
 > ```
 
-- **ความสามารถหลัก (`v0.11.0`)**: **อ่านอย่างเดียว 100%** ทั้งออฟไลน์และออนไลน์ (`O_RDONLY | O_NOFOLLOW`), Fernet บน RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` พร้อมใบรับรอง `ECDSA P-256` SPKI; เส้นทางโจมตี GCP × Firebase, คะแนน 5 เสาหลัก (0–100), **Bento UI 54 เทคโนโลยีพร้อมไอคอนเวกเตอร์ Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **การเปิดเผยจุดบอดที่ตรวจไม่ได้ในทุกรายงาน (`coverageLedger`)** และ `/longinus`
+- **ความสามารถหลัก (`v0.11.1`)**: **อ่านอย่างเดียว 100%** ทั้งออฟไลน์และออนไลน์ (`O_RDONLY | O_NOFOLLOW`), Fernet บน RAM (`0-Byte SSD Write`) + `0o700 ACL` + `DoD 5220.22-M` พร้อมใบรับรอง `ECDSA P-256` SPKI; เส้นทางโจมตี GCP × Firebase, คะแนน 5 เสาหลัก (0–100), **Bento UI 54 เทคโนโลยีพร้อมไอคอนเวกเตอร์ Simple Icons (CC0)** (`http://127.0.0.1:4310`), `/update` (`npm`/`pnpm`/`yarn`/`bun`/`deno`/`composer`/`Cargo`/`pubspec`/`uv`/`poetry`/`requirements.txt`/`go.mod`/`Gemfile`/`mix.lock`/`pom.xml`/`gradle.lockfile`/`csproj`/`packages.lock.json`), **การเปิดเผยจุดบอดที่ตรวจไม่ได้ในทุกรายงาน (`coverageLedger`)** และ `/longinus`
 - **โมเดล AI แนะนำและข้อกำหนด**: **`Orchestrator (Carbon)` / `Gemini 4 Carbon (High)` / `Claude Opus 5.5 (High)`** (และ `Orchestrator (Neon)` / `Claude Sonnet (Extended Thinking)`) Apache-2.0, Node.js `>=22.18.0`, 0 การพึ่งพา npm, รองรับ `--lang th` และระบุ `UNSCOPED / N/A` เมื่อไม่มีไฟล์
 
 | ขอบเขตที่รองรับ | คลาวด์ / ภาษา / เฟรมเวิร์ก / มาตรฐาน | ไฟล์อินพุต & กฎหลัก (`--emit-patch` / `LNG-*`) |

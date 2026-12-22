@@ -900,6 +900,7 @@ export function createLonginusServer(options?: LonginusServerOptions): http.Serv
         const remediations = emitPatch ? proposeRemediations(graph.findings, canonicalTarget) : [];
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, lang, audience, {
           shieldReport: report,
+          includeOnboardingFooter: false,
         });
         const unifiedMarkdown = formatUnifiedBlueprint(blueprintMarkdown, report, lang);
         applyHardenedHeaders(res);

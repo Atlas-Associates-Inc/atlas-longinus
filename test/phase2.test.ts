@@ -92,7 +92,7 @@ test('OSS governance documents are bilingual, safe UTF-8 files and preserve repo
         /(?<!-)\b(?:claude-opus-5-5-high|Claude\s+Opus\s+5\.5(?:\s*\(High\))?|Claude\s+Sonnet(?:\s*\(Extended\s+Thinking\))?|Claude\s+Code)\b(?!-)/g,
         '',
       )
-      .replace(/--client\s+(?:agy\|)?claude(?:\|gemini\|cursor)?|`claude`/g, '');
+      .replace(/--client\s+(?:agy\|)?claude(?:\|gemini\|cursor(?:\|all)?)?|`claude`|~\/\.claude\/commands\/longinus\.md/g, '');
     return /\b(?:claude|anthropic|fable|opus|sonnet|haiku|nano|mini|lite|flash|argon-(?:low|medium)|carbon-low|neon-low)\b/i.test(stripped);
   };
   const atlasSource = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(join(root, 'ATLAS.md')));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1205,6 +1205,171 @@ test('v0.11.0 T2: coverageLedger is emitted across both CLIs and all formats (ta
     assert.equal(hardenedExit.status, 0);
     const vulnExit = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnerable, '--fail-on', 'high'], { encoding: 'utf8' });
     assert.equal(vulnExit.status, 1);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.11.1 persistent /longinus installer, /tmp promotion, symlink rejection, and zero-noise 20-language onboarding', () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v0111-skill-'));
+  const fakeHomeReadOnly = join(work, 'home-readonly');
+  const fakeHomeInstall = join(work, 'home-install');
+  const fakeHomeSymlink = join(work, 'home-symlink');
+  const fakeTmpClone = join(work, 'tmp-clone');
+  const outsideFile = join(work, 'outside-secret.txt');
+  try {
+    mkdirSync(fakeHomeReadOnly, { recursive: true });
+    mkdirSync(fakeHomeInstall, { recursive: true });
+    mkdirSync(fakeHomeSymlink, { recursive: true });
+    mkdirSync(fakeTmpClone, { recursive: true });
+    writeFileSync(outsideFile, 'ORIGINAL_UNTOUCHED', 'utf8');
+
+    // 1. Canonical paths & self-healing bootstrap
+    const expectedPaths = {
+      agy: '~/.gemini/config/skills/longinus/SKILL.md',
+      claude: '~/.claude/commands/longinus.md',
+      gemini: '~/.gemini/commands/longinus.toml',
+      cursor: '~/.cursor/commands/longinus.md',
+    } as const;
+    for (const client of ['agy', 'claude', 'gemini', 'cursor'] as const) {
+      const skill = buildLonginusSlashSkill(client, '/tmp/ephemeral-longinus');
+      assert.equal(skill.suggestedInstallPath, expectedPaths[client], client);
+      assert.match(skill.content, /\$HOME\/\.longinus\/atlas-longinus/, client);
+      assert.match(skill.content, /core\.hooksPath=\/dev\/null/, client);
+      assert.match(skill.content, /core\.fsmonitor=false/, client);
+    }
+
+    // 2. Read-only guarantee without --install (0 files written in HOME)
+    const roEnv = { PATH: process.env.PATH, LANG: 'C', HOME: fakeHomeReadOnly };
+    const roJson = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'skill', '--client', 'all', '--format', 'json'],
+      { cwd: root, encoding: 'utf8', env: roEnv },
+    );
+    assert.equal(roJson.status, 0, roJson.stderr);
+    const roParsed = JSON.parse(roJson.stdout);
+    assert.equal(roParsed.installed, false);
+    assert.equal(roParsed.status.anyInstalled, false);
+    assert.equal(roParsed.skills.length, 4);
+    assert.deepEqual(readdirSync(fakeHomeReadOnly), []);
+
+    const roCursor = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'skill', '--client', 'cursor'],
+      { cwd: root, encoding: 'utf8', env: roEnv },
+    );
+    assert.equal(roCursor.status, 0, roCursor.stderr);
+    assert.match(roCursor.stdout, /self-check/);
+    assert.deepEqual(readdirSync(fakeHomeReadOnly), []);
+
+    // 3. Zero-noise onboarding when uninstalled (exactly once per output)
+    const uninstLngBlueprint = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), hardened, '--blueprint', '--lang', 'ja'],
+      { cwd: root, encoding: 'utf8', env: roEnv },
+    );
+    assert.equal(uninstLngBlueprint.status, 0, uninstLngBlueprint.stderr);
+    assert.equal((uninstLngBlueprint.stdout.match(/skill --client agy --install/g) ?? []).length, 1);
+    assert.match(uninstLngBlueprint.stdout, /Yes \/ No/);
+
+    const uninstFrBlueprint = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', hardened, '--format', 'blueprint', '--lang', 'fr'],
+      { cwd: root, encoding: 'utf8', env: roEnv },
+    );
+    assert.equal(uninstFrBlueprint.status, 0, uninstFrBlueprint.stderr);
+    assert.equal((uninstFrBlueprint.stdout.match(/skill --client agy --install/g) ?? []).length, 1);
+    assert.match(uninstFrBlueprint.stdout, /permanente/);
+
+    const uninstUpdate = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', hardened, '--format', 'table', '--lang', 'en'],
+      { cwd: root, encoding: 'utf8', env: roEnv },
+    );
+    assert.equal(uninstUpdate.status, 0, uninstUpdate.stderr);
+    assert.equal((uninstUpdate.stdout.match(/skill --client agy --install/g) ?? []).length, 1);
+
+    // 4. Ephemeral /tmp clone promotion & reboot survival
+    for (const entry of ['package.json', 'LICENSE', 'README.md', 'action.yml', 'bin', 'src', 'public']) {
+      cpSync(join(root, entry), join(fakeTmpClone, entry), { recursive: true });
+    }
+    const instEnv = { PATH: process.env.PATH, LANG: 'C', HOME: fakeHomeInstall };
+    const instRes = spawnSync(
+      process.execPath,
+      [join(fakeTmpClone, 'bin/atlas-sovereign.mjs'), 'skill', '--client', 'all', '--install', '--format', 'json'],
+      { cwd: fakeTmpClone, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(instRes.status, 0, instRes.stderr);
+    const receipt = JSON.parse(instRes.stdout);
+    const realFakeHome = realpathSync(fakeHomeInstall);
+    const expectedRuntime = join(realFakeHome, '.longinus', 'atlas-longinus');
+    assert.equal(receipt.installed, true);
+    assert.equal(receipt.persistedRuntime, true);
+    assert.equal(receipt.runtimeRoot, expectedRuntime);
+    assert.equal(receipt.targets.length, 4);
+    for (const target of receipt.targets as Array<{ client: string; path: string }>) {
+      const st = lstatSync(target.path);
+      assert.equal(st.isSymbolicLink(), false, target.client);
+      assert.equal(st.isFile(), true, target.client);
+      assert.equal(st.mode & 0o777, 0o600, `${target.client} must be mode 0o600`);
+      const content = readFileSync(target.path, 'utf8');
+      assert.ok(content.includes(expectedRuntime), `${target.client} must reference persisted runtime`);
+      assert.ok(!content.includes(fakeTmpClone), `${target.client} must not retain ephemeral /tmp path`);
+    }
+
+    // Delete ephemeral clone completely and verify persisted runtime survives
+    rmSync(fakeTmpClone, { recursive: true, force: true });
+    const persistedVer = spawnSync(
+      process.execPath,
+      [join(expectedRuntime, 'bin/atlas-sovereign.mjs'), '--version'],
+      { cwd: fakeHomeInstall, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(persistedVer.status, 0, persistedVer.stderr);
+    assert.equal(persistedVer.stdout, '0.11.1\n');
+
+    const persistedAudit = spawnSync(
+      process.execPath,
+      [join(expectedRuntime, 'bin/longinus.mjs'), '--audit', hardened, '--deterministic'],
+      { cwd: fakeHomeInstall, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(persistedAudit.status, 0, persistedAudit.stderr);
+
+    // 5. Zero-noise once installed
+    const instLngBlueprint = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), hardened, '--blueprint', '--lang', 'ja'],
+      { cwd: root, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(instLngBlueprint.status, 0, instLngBlueprint.stderr);
+    assert.equal((instLngBlueprint.stdout.match(/skill --client/g) ?? []).length, 0);
+
+    const instFrBlueprint = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', hardened, '--format', 'blueprint', '--lang', 'fr'],
+      { cwd: root, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(instFrBlueprint.status, 0, instFrBlueprint.stderr);
+    assert.equal((instFrBlueprint.stdout.match(/skill --client/g) ?? []).length, 0);
+
+    const instUpdate = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', hardened, '--format', 'table', '--lang', 'en'],
+      { cwd: root, encoding: 'utf8', env: instEnv },
+    );
+    assert.equal(instUpdate.status, 0, instUpdate.stderr);
+    assert.equal((instUpdate.stdout.match(/skill --client/g) ?? []).length, 0);
+
+    // 6. Symlink overwrite rejection (fail-closed)
+    const symCursorDir = join(fakeHomeSymlink, '.cursor', 'commands');
+    mkdirSync(symCursorDir, { recursive: true });
+    symlinkSync(outsideFile, join(symCursorDir, 'longinus.md'));
+    const symRes = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'skill', '--client', 'cursor', '--install'],
+      { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'C', HOME: fakeHomeSymlink } },
+    );
+    assert.equal(symRes.status, 2);
+    assert.equal(readFileSync(outsideFile, 'utf8'), 'ORIGINAL_UNTOUCHED');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

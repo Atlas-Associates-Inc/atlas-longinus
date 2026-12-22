@@ -92,6 +92,10 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `TASK_PLAN.md`, `src/shield/coverage-ledger.ts`, `src/shield/scanner.ts`, `src/shield/rules.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/sarif.ts`, `src/shield/update-preflight.ts`, `src/shield/tech-catalog.ts`, `src/types.ts`, `src/cli.ts`, `src/report/sarif.ts`, `src/report/formatter.ts`, `public/app.js`, `README.md`, `test/scanner.test.ts`, `test/cli.test.ts`, `test/phase2.test.ts`
   - 内容: `coverage-ledger.ts` へ未監査領域判定を一元化して全 CLI（`longinus` / `atlas-sovereign`）・両 SARIF・Blueprint・プロンプト・ローカル UI へ常時表示（`unclassified` 分類含む）、`.sql` スキャン盲点の解消、Maven（`pom.xml` / `build.gradle` / `gradle.lockfile`）＆ NuGet（`*.csproj` / `packages.lock.json`）対応による 10 エコシステム OSV 拡大、`pnpm-lock.yaml` v5 ＆ Yarn Berry ワークスペース除外、Shell SAST（`LNG-SH-001`）、Ruby `YAML.load` 誤検知是正、中立 AWS モノグラム＋6種 Simple Icons (CC0) 追加を実施する。
   - やらないこと: `--fail-on-gap` オプション、外部 npm 依存の追加、サイト側リポジトリの編集、無承認の `git commit` / `push`。
+- [x] **Task-12: 4クライアント /longinus 永続原子的インストーラ (--install)・/tmp 再起動消失防止・自己修復ブートストラップ・20言語ゼロノイズ Yes/No オンボーディング (v0.11.1)**
+  - 対象ファイル: `package.json`, `TASK_PLAN.md`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/shield/update-preflight.ts`, `src/cli.ts`, `src/report/formatter.ts`, `src/shield/cli.ts`, `src/shield/server.ts`, `README.md`, `test/phase2.test.ts`, `test/cli.test.ts`
+  - 内容: Cursor 正規グローバルパス（`~/.cursor/commands/longinus.md`）への是正、`skill --client agy|claude|gemini|cursor|all [--install] [--format text|json]` による `/tmp` 一時クローンからの `~/.longinus/atlas-longinus`（`0o700`）永続化＆シンボリックリンク拒否・原子的 `0o600` 書込み、フック無効自己修復ブートストラップ、未常駐時のみ Blueprint/Update 末尾に1回だけ出す20言語 `Yes / No` オンボーディング導線、および隔離 `HOME` 回帰テストを追加する。
+  - やらないこと: 監査対象 repo への書込み、`--install` 未指定時のファイル生成、外部 npm 依存の追加、サイト側リポジトリの編集、無承認の `git commit` / `push`。
 
 ---
 

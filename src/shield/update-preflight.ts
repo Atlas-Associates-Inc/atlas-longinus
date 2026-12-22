@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { McpConfigClient, ReportLanguage } from '../types.ts';
 import {
   LOCKFILES,
@@ -1592,7 +1594,7 @@ export function checkCanonicalRepoFreshness(
 ): CanonicalFreshnessResult {
   const rootReal = fs.realpathSync(path.resolve(longinusRoot));
   const execFn = options?.deps?.execFileFn ?? defaultExecFile;
-  let localVersion = '0.11.0';
+  let localVersion = '0.11.1';
   let zeroDependenciesVerified = false;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootReal, 'package.json'), 'utf8')) as {
@@ -1655,21 +1657,312 @@ export function checkCanonicalRepoFreshness(
   };
 }
 
+export type SkillClientSelector = McpConfigClient | 'all';
+export const ALL_SKILL_CLIENTS: readonly McpConfigClient[] = Object.freeze(['agy', 'claude', 'gemini', 'cursor']);
+
+export interface SkillInstallTargetReceipt {
+  client: McpConfigClient;
+  path: string;
+  bytes: number;
+}
+
+export interface SkillInstallReceipt {
+  installed: true;
+  runtimeRoot: string;
+  persistedRuntime: boolean;
+  targets: SkillInstallTargetReceipt[];
+}
+
+export interface SkillInstallStatus {
+  homeDir: string | null;
+  anyInstalled: boolean;
+  installedClients: McpConfigClient[];
+  pathsByClient: Record<McpConfigClient, string>;
+}
+
+const SKILL_DISPLAY_PATH_BY_CLIENT: Record<McpConfigClient, string> = Object.freeze({
+  agy: '~/.gemini/config/skills/longinus/SKILL.md',
+  claude: '~/.claude/commands/longinus.md',
+  gemini: '~/.gemini/commands/longinus.toml',
+  cursor: '~/.cursor/commands/longinus.md',
+});
+
+const RUNTIME_PERSIST_ENTRIES: readonly string[] = Object.freeze([
+  'package.json',
+  'LICENSE',
+  'README.md',
+  'action.yml',
+  'bin',
+  'src',
+  'public',
+  '.git',
+]);
+
+const ONBOARDING_QUESTION_BY_LANG: Record<ReportLanguage, string> = Object.freeze({
+  en: 'Register `/longinus` persistently so future runs check the latest canonical release and fall back offline automatically? (`Yes / No`)',
+  ja: '次回から最新正本を自動確認（オフライン時は検証済みローカル版へ自動切替）する `/longinus` を常駐登録しますか？（`Yes / No`）',
+  'zh-Hans': '是否持久注册 `/longinus`，以便今后自动检查最新官方版本并在离线时无缝回退至本地验证版？（`Yes / No`）',
+  'zh-Hant': '是否永久註冊 `/longinus`，以便日後自動檢查最新官方版本並於離線時自動切換至本地驗證版？（`Yes / No`）',
+  ko: '다음부터 최신 공식 버전을 자동 확인(오프라인 시 로컬 검증본 자동 전환)하는 `/longinus`를 상시 등록할까요? (`Yes / No`)',
+  es: '¿Registrar `/longinus` de forma permanente para comprobar la última versión oficial y usar el respaldo local sin conexión? (`Yes / No`)',
+  pt: 'Registrar `/longinus` permanentemente para verificar a versão oficial mais recente e usar fallback local offline? (`Yes / No`)',
+  fr: 'Enregistrer `/longinus` de façon permanente pour vérifier la dernière version officielle et basculer hors ligne automatiquement ? (`Yes / No`)',
+  de: '`/longinus` dauerhaft registrieren, um automatisch die neueste offizielle Version zu prüfen und offline lokal weiterzulaufen? (`Yes / No`)',
+  it: 'Registrare `/longinus` in modo permanente per verificare l’ultima release ufficiale e passare automaticamente alla copia locale offline? (`Yes / No`)',
+  ru: 'Зарегистрировать `/longinus` постоянно для проверки последней официальной версии и автоматической работы офлайн? (`Yes / No`)',
+  uk: 'Зареєструвати `/longinus` постійно для перевірки останньої офіційної версії та автоматичної роботи офлайн? (`Yes / No`)',
+  pl: 'Zarejestrować `/longinus` na stałe, aby sprawdzać najnowsze oficjalne wydanie i automatycznie działać offline? (`Yes / No`)',
+  nl: '`/longinus` permanent registreren om automatisch de nieuwste officiële release te controleren en offline lokaal door te werken? (`Yes / No`)',
+  tr: 'Gelecek çalıştırmalarda en son resmi sürümü kontrol edip çevrimdışıyken yerel sürüme geçmek için `/longinus` kalıcı olarak kaydedilsin mi? (`Yes / No`)',
+  ar: 'هل تريد تسجيل `/longinus` بشكل دائم للتحقق من أحدث إصدار رسمي والعودة تلقائيًا للنسخة المحلية دون إنترنت؟ (`Yes / No`)',
+  hi: 'क्या `/longinus` को स्थायी रूप से पंजीकृत करें ताकि हर बार नवीनतम आधिकारिक रिलीज़ जाँची जाए और ऑफ़लाइन होने पर स्थानीय संस्करण चले? (`Yes / No`)',
+  id: 'Daftarkan `/longinus` secara permanen agar selalu memeriksa rilis resmi terbaru dan otomatis beralih ke versi lokal saat offline? (`Yes / No`)',
+  vi: 'Đăng ký `/longinus` cố định để tự động kiểm tra bản chính thức mới nhất và chuyển sang bản cục bộ khi ngoại tuyến? (`Yes / No`)',
+  th: 'ลงทะเบียน `/longinus` แบบถาวรเพื่อตรวจสอบเวอร์ชันทางการล่าสุดอัตโนมัติและสลับไปใช้ฉบับเครื่องเมื่อออฟไลน์หรือไม่? (`Yes / No`)',
+});
+
+function tryResolveDefaultPkgRoot(): string | null {
+  try {
+    return fs.realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
+  } catch {
+    return null;
+  }
+}
+
+function tryResolveHomeDir(explicitHome?: string): string | null {
+  if (explicitHome && explicitHome.trim().length > 0) return explicitHome;
+  try {
+    const h = os.homedir();
+    return h ? h : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveClientRelativePath(client: McpConfigClient): string {
+  switch (client) {
+    case 'agy':
+      return path.join('.gemini', 'config', 'skills', 'longinus', 'SKILL.md');
+    case 'claude':
+      return path.join('.claude', 'commands', 'longinus.md');
+    case 'gemini':
+      return path.join('.gemini', 'commands', 'longinus.toml');
+    case 'cursor':
+      return path.join('.cursor', 'commands', 'longinus.md');
+  }
+}
+
+/**
+ * O(1) read-only check whether /longinus is already installed in any supported AI client directory.
+ */
+export function getLonginusSkillInstallStatus(explicitHome?: string): SkillInstallStatus {
+  const homeDir = tryResolveHomeDir(explicitHome);
+  const pathsByClient: Record<McpConfigClient, string> = {
+    agy: homeDir ? path.join(homeDir, resolveClientRelativePath('agy')) : SKILL_DISPLAY_PATH_BY_CLIENT.agy,
+    claude: homeDir ? path.join(homeDir, resolveClientRelativePath('claude')) : SKILL_DISPLAY_PATH_BY_CLIENT.claude,
+    gemini: homeDir ? path.join(homeDir, resolveClientRelativePath('gemini')) : SKILL_DISPLAY_PATH_BY_CLIENT.gemini,
+    cursor: homeDir ? path.join(homeDir, resolveClientRelativePath('cursor')) : SKILL_DISPLAY_PATH_BY_CLIENT.cursor,
+  };
+  const installedClients: McpConfigClient[] = [];
+  if (homeDir) {
+    for (const client of ALL_SKILL_CLIENTS) {
+      try {
+        const st = fs.lstatSync(pathsByClient[client]);
+        if (!st.isSymbolicLink() && st.isFile()) installedClients.push(client);
+      } catch {
+        // Not installed for this client
+      }
+    }
+  }
+  return {
+    homeDir,
+    anyInstalled: installedClients.length > 0,
+    installedClients,
+    pathsByClient,
+  };
+}
+
+function isUnderDirPrefix(targetPath: string, prefixDir: string): boolean {
+  const normTarget = path.resolve(targetPath);
+  const normPrefix = path.resolve(prefixDir);
+  if (normTarget === normPrefix) return true;
+  const sepPrefix = normPrefix.endsWith(path.sep) ? normPrefix : `${normPrefix}${path.sep}`;
+  return normTarget.startsWith(sepPrefix);
+}
+
+export function isEphemeralTempPath(candidatePath: string): boolean {
+  const candidates = new Set<string>([path.resolve(candidatePath)]);
+  try {
+    candidates.add(fs.realpathSync(candidatePath));
+  } catch {
+    // Ignore unresolved candidate
+  }
+  const prefixes = new Set<string>(['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']);
+  try {
+    const tmp = os.tmpdir();
+    if (tmp) {
+      prefixes.add(tmp);
+      try {
+        prefixes.add(fs.realpathSync(tmp));
+      } catch {
+        // Ignore unresolved tmpdir
+      }
+    }
+  } catch {
+    // Ignore tmpdir lookup errors
+  }
+  for (const cand of candidates) {
+    for (const prefix of prefixes) {
+      if (isUnderDirPrefix(cand, prefix)) return true;
+    }
+  }
+  return false;
+}
+
+function ensureSafeSubdir(baseReal: string, relDir: string, leafMode = 0o755): string {
+  const segments = relDir.split(path.sep);
+  let cur = baseReal;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error('Refusing unsafe path segment during skill install.');
+    }
+    cur = path.join(cur, seg);
+    const isLast = i === segments.length - 1;
+    let exists = false;
+    try {
+      const st = fs.lstatSync(cur);
+      exists = true;
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error('Refusing to traverse symbolic link during skill install.');
+      }
+      if (fs.realpathSync(cur) !== cur) {
+        throw new Error('Refusing to traverse non-canonical directory during skill install.');
+      }
+    } catch (err) {
+      if (exists || (err instanceof Error && (err as NodeJS.ErrnoException).code !== 'ENOENT')) {
+        throw err;
+      }
+    }
+    if (!exists) {
+      fs.mkdirSync(cur, { mode: isLast ? leafMode : 0o755 });
+      if (fs.realpathSync(cur) !== cur) {
+        throw new Error('Refusing to use non-canonical directory after creation.');
+      }
+    }
+  }
+  return cur;
+}
+
+function atomicWriteBufferNoSymlink(dirReal: string, fileName: string, data: Buffer, mode = 0o600): number {
+  const targetPath = path.join(dirReal, fileName);
+  try {
+    const st = fs.lstatSync(targetPath);
+    if (st.isSymbolicLink() || st.isDirectory()) {
+      throw new Error('Refusing to overwrite symbolic link or directory.');
+    }
+  } catch (err) {
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+  const tmpName = `.longinus-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const tmpPath = path.join(dirReal, tmpName);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(
+      tmpPath,
+      fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+      mode,
+    );
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.chmodSync(tmpPath, mode);
+    fs.renameSync(tmpPath, targetPath);
+    return data.byteLength;
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error
+      }
+    }
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup error
+    }
+    throw err;
+  }
+}
+
+function atomicWriteUtf8NoSymlink(dirReal: string, fileName: string, content: string, mode = 0o600): number {
+  return atomicWriteBufferNoSymlink(dirReal, fileName, Buffer.from(content, 'utf8'), mode);
+}
+
+function copyEntryNoSymlink(srcPath: string, destDirReal: string, entryName: string, isBinDir = false): void {
+  const srcStat = fs.lstatSync(srcPath);
+  if (srcStat.isSymbolicLink()) {
+    throw new Error('Refusing to persist runtime containing symbolic links.');
+  }
+  if (srcStat.isDirectory()) {
+    const nextDestDir = ensureSafeSubdir(destDirReal, entryName, 0o755);
+    const children = fs.readdirSync(srcPath);
+    for (const child of children) {
+      copyEntryNoSymlink(
+        path.join(srcPath, child),
+        nextDestDir,
+        child,
+        isBinDir || entryName === 'bin',
+      );
+    }
+    return;
+  }
+  if (!srcStat.isFile()) {
+    throw new Error('Refusing to persist non-regular runtime entry.');
+  }
+  const data = fs.readFileSync(srcPath);
+  const mode = isBinDir && entryName.endsWith('.mjs') ? 0o755 : 0o644;
+  atomicWriteBufferNoSymlink(destDirReal, entryName, data, mode);
+}
+
+function verifyRuntimePackageRoot(pkgRoot: string): string {
+  const rootStat = fs.lstatSync(pkgRoot);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error('Refusing to install from a symbolic-link or invalid LONGINUS root.');
+  }
+  const srcRoot = fs.realpathSync(pkgRoot);
+  for (const rel of ['package.json', path.join('bin', 'atlas-sovereign.mjs'), path.join('bin', 'longinus.mjs'), path.join('src', 'cli.ts')]) {
+    const full = path.join(srcRoot, rel);
+    const st = fs.lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Invalid LONGINUS runtime entry: ${rel}`);
+    }
+  }
+  const pkg = JSON.parse(fs.readFileSync(path.join(srcRoot, 'package.json'), 'utf8')) as {
+    dependencies?: Record<string, unknown>;
+    devDependencies?: Record<string, unknown>;
+  };
+  if (
+    Object.keys(pkg.dependencies ?? {}).length > 0 ||
+    Object.keys(pkg.devDependencies ?? {}).length > 0
+  ) {
+    throw new Error('Refusing to install LONGINUS runtime with non-empty npm dependencies.');
+  }
+  return srcRoot;
+}
+
 /**
  * Emits a read-only /longinus slash-command skill specification tailored to the caller's AI client
- * (`agy`, `claude`, `gemini`, or `cursor`). Writes zero files unless explicitly saved by the user.
+ * (`agy`, `claude`, `gemini`, or `cursor`). Writes zero files unless explicitly installed via --install.
  */
 export function buildLonginusSlashSkill(
   client: McpConfigClient,
   longinusRoot = '<LONGINUS_DIR>',
 ): { client: McpConfigClient; suggestedInstallPath: string; content: string } {
-  const pathByClient: Record<McpConfigClient, string> = {
-    agy: '~/.gemini/config/skills/longinus/SKILL.md',
-    claude: '~/.claude/commands/longinus.md',
-    gemini: '~/.gemini/commands/longinus.toml',
-    cursor: '.cursor/rules/longinus.mdc',
-  };
-
   const body = `---
 name: longinus
 description: >-
@@ -1685,19 +1978,27 @@ description: >-
 - **Tier A (Fast Cross-File & Verification)**: \`Orchestrator (Neon)\`, \`Gemini 4 Neon (XHigh)\`, \`Gemini 4 Hydrogen (XHigh)\`, or \`Claude Sonnet (Extended Thinking)\`.
 - **Policy Caution**: Never downgrade security or dependency solver passes to lightweight or low-reasoning model tiers.
 
-## Phase 1: Evergreen Canonical Repo Freshness Check (Hook-Disabled)
+## Phase 1: Evergreen Canonical Repo Freshness Check (Hook-Disabled & Self-Healing)
 Before scanning the workspace, verify whether \`${CANONICAL_REPO_WEB_URL}\` has a newer verified commit:
 \`\`\`sh
-node "${longinusRoot}/bin/atlas-sovereign.mjs" self-check --format json
+LONGINUS_ROOT="${longinusRoot}"
+if [ ! -f "$LONGINUS_ROOT/bin/atlas-sovereign.mjs" ]; then
+  LONGINUS_ROOT="$HOME/.longinus/atlas-longinus"
+  if [ ! -f "$LONGINUS_ROOT/bin/atlas-sovereign.mjs" ]; then
+    mkdir -p "$HOME/.longinus" && chmod 700 "$HOME/.longinus"
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false clone --depth 1 ${CANONICAL_REPO_URL} "$LONGINUS_ROOT"
+  fi
+fi
+node "$LONGINUS_ROOT/bin/atlas-sovereign.mjs" self-check --format json
 \`\`\`
-- If \`status === "update-available"\` inside a clean clone of \`${CANONICAL_REPO_WEB_URL}\`, sync safely with \`git -c core.hooksPath=/dev/null pull --ff-only\` and confirm \`package.json\` retains \`"dependencies": {}\`.
+- If \`status === "update-available"\` inside a clean clone of \`${CANONICAL_REPO_WEB_URL}\`, sync safely with \`git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$LONGINUS_ROOT" pull --ff-only ${CANONICAL_REPO_URL} main\` and confirm \`"$LONGINUS_ROOT/package.json"\` retains \`"dependencies": {}\`.
 - If offline (\`status === "offline-fallback"\`), continue seamlessly using the local verified LONGINUS binary (zero network dependency).
 
 ## Phase 2: Read-Only Security Audit + OSV Dependency & Cleanup Preflight
 Run both deterministic analyzers against the current repository (\`"$PWD"\`) without mutating any files:
 \`\`\`sh
-node "${longinusRoot}/bin/atlas-sovereign.mjs" update "$PWD" --live --format table --lang en
-node "${longinusRoot}/bin/longinus.mjs" "$PWD" --blueprint --emit-patch --with-update --lang en
+node "$LONGINUS_ROOT/bin/atlas-sovereign.mjs" update "$PWD" --live --format table --lang en
+node "$LONGINUS_ROOT/bin/longinus.mjs" "$PWD" --blueprint --emit-patch --with-update --lang en
 \`\`\`
 
 ## Phase 3: Tiered Optimal Application (With Explicit Human Go Gate)
@@ -1711,21 +2012,107 @@ node "${longinusRoot}/bin/longinus.mjs" "$PWD" --blueprint --emit-patch --with-u
     const escaped = body.replaceAll('"""', '\\"\\"\\"');
     return {
       client,
-      suggestedInstallPath: pathByClient.gemini,
+      suggestedInstallPath: SKILL_DISPLAY_PATH_BY_CLIENT.gemini,
       content: `description = "Run LONGINUS unified Cloud/Code defense, OSV dependency optimization & safe cleanup (/longinus)"\nprompt = """\n${escaped}\n"""\n`,
     };
   }
   return {
     client,
-    suggestedInstallPath: pathByClient[client],
+    suggestedInstallPath: SKILL_DISPLAY_PATH_BY_CLIENT[client],
     content: body,
   };
+}
+
+/**
+ * Installs /longinus globally into canonical user AI client paths after explicit user consent.
+ * When invoked from an ephemeral temp path (or persistRuntime=true), promotes a verified
+ * zero-dependency runtime to ~/.longinus/atlas-longinus (0o700) first so OS reboots cannot break it.
+ */
+export function installLonginusSlashSkill(options: {
+  client: SkillClientSelector;
+  pkgRoot: string;
+  homeDir?: string;
+  persistRuntime?: boolean;
+}): SkillInstallReceipt {
+  const srcRoot = verifyRuntimePackageRoot(options.pkgRoot);
+  const rawHome = tryResolveHomeDir(options.homeDir);
+  if (!rawHome) {
+    throw new Error('Cannot determine user home directory for --install.');
+  }
+  const homeStat = fs.lstatSync(rawHome);
+  if (homeStat.isSymbolicLink() || !homeStat.isDirectory()) {
+    throw new Error('Refusing to install into a symbolic-link or non-directory home.');
+  }
+  const homeReal = fs.realpathSync(rawHome);
+
+  const shouldPersist = Boolean(options.persistRuntime) || isEphemeralTempPath(srcRoot);
+  let runtimeRoot = srcRoot;
+  if (shouldPersist) {
+    const destRoot = ensureSafeSubdir(homeReal, path.join('.longinus', 'atlas-longinus'), 0o700);
+    if (destRoot !== srcRoot) {
+      for (const entry of RUNTIME_PERSIST_ENTRIES) {
+        const entrySrc = path.join(srcRoot, entry);
+        let entryExists = false;
+        try {
+          fs.lstatSync(entrySrc);
+          entryExists = true;
+        } catch {
+          entryExists = false;
+        }
+        if (!entryExists) continue;
+        copyEntryNoSymlink(entrySrc, destRoot, entry, entry === 'bin');
+      }
+      verifyRuntimePackageRoot(destRoot);
+    }
+    runtimeRoot = destRoot;
+  }
+
+  const clients: readonly McpConfigClient[] =
+    options.client === 'all' ? ALL_SKILL_CLIENTS : [options.client];
+  const targets: SkillInstallTargetReceipt[] = [];
+  for (const client of clients) {
+    const rel = resolveClientRelativePath(client);
+    const parentDir = ensureSafeSubdir(homeReal, path.dirname(rel), 0o700);
+    const skill = buildLonginusSlashSkill(client, runtimeRoot);
+    const bytes = atomicWriteUtf8NoSymlink(parentDir, path.basename(rel), skill.content, 0o600);
+    targets.push({
+      client,
+      path: path.join(parentDir, path.basename(rel)),
+      bytes,
+    });
+  }
+
+  return {
+    installed: true,
+    runtimeRoot,
+    persistedRuntime: shouldPersist,
+    targets,
+  };
+}
+
+/**
+ * Returns a localized Yes / No /longinus onboarding prompt when not yet installed,
+ * or null once any client already has /longinus installed (zero noise).
+ */
+export function buildLonginusOnboardingPrompt(
+  lang: ReportLanguage,
+  options?: { pkgRoot?: string; homeDir?: string },
+): string | null {
+  const status = getLonginusSkillInstallStatus(options?.homeDir);
+  if (status.anyInstalled) return null;
+  const rootHint = options?.pkgRoot ?? tryResolveDefaultPkgRoot() ?? '<LONGINUS_DIR>';
+  const question = ONBOARDING_QUESTION_BY_LANG[lang] ?? ONBOARDING_QUESTION_BY_LANG.en;
+  return [
+    `> 💡 **${question}**`,
+    `> \`node "${rootHint}/bin/atlas-sovereign.mjs" skill --client agy --install\` *(or \`--client claude\` / \`gemini\` / \`cursor\` / \`all\`)*`,
+  ].join('\n');
 }
 
 export function formatUpdateReportTable(
   report: UpdatePreflightReport,
   lang: ReportLanguage = 'en',
   delta?: UpdateDeltaReceipt,
+  options?: { homeDir?: string; pkgRoot?: string },
 ): string {
   const isJa = lang === 'ja';
   const lines: string[] = [];
@@ -1819,11 +2206,9 @@ export function formatUpdateReportTable(
   for (const m of report.recommendedModels) {
     lines.push(`- **${m.displayName}** (\`${m.modelId}\`) [${m.tier}]: ${m.why}`);
   }
-  lines.push('');
-  lines.push(
-    isJa
-      ? `> 💡 **次回から \`/longinus\` で最新監査＆アップデートを実行しますか？** \`node bin/atlas-sovereign.mjs skill --client agy\`（\`agy | claude | gemini | cursor\` 対応）で導入でき、毎回 \`${CANONICAL_REPO_WEB_URL}\` の最新コミットを確認します。`
-      : `> 💡 **Install \`/longinus\` for future runs?** Run \`node bin/atlas-sovereign.mjs skill --client claude\` (\`agy | claude | gemini | cursor\`); every \`/longinus\` run checks \`${CANONICAL_REPO_WEB_URL}\` for the latest verified release.`,
-  );
+  const onboarding = buildLonginusOnboardingPrompt(lang, options);
+  if (onboarding) {
+    lines.push('', onboarding);
+  }
   return `${lines.join('\n')}\n`;
 }

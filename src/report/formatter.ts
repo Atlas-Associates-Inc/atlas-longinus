@@ -1,7 +1,10 @@
 import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, ReportLanguage, Severity } from '../types.ts';
 import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
 import type { CoverageGapLedger } from '../shield/coverage-ledger.ts';
-import type { UpdatePreflightReport } from '../shield/update-preflight.ts';
+import {
+  buildLonginusOnboardingPrompt,
+  type UpdatePreflightReport,
+} from '../shield/update-preflight.ts';
 import {
   executeZeroDiskMemoryAttestation,
   verifyDestructionCertificate,
@@ -12,6 +15,8 @@ export interface BlueprintFormatOptions {
   shieldReport?: AuditReport;
   updateReport?: UpdatePreflightReport;
   coverageLedger?: CoverageGapLedger;
+  homeDir?: string;
+  includeOnboardingFooter?: boolean;
 }
 
 export interface ConsultingWorkItem {
@@ -1121,6 +1126,7 @@ export function formatUnifiedBlueprint(
   blueprintMarkdown: string,
   shieldReport: AuditReport,
   lang: ReportLanguage,
+  options?: { homeDir?: string },
 ): string {
   const isJa = lang === 'ja';
   const shieldUnscoped =
@@ -1232,6 +1238,14 @@ export function formatUnifiedBlueprint(
     shieldReport.remediationPrompt,
     '```',
   );
+
+  const onboarding = buildLonginusOnboardingPrompt(
+    lang,
+    options?.homeDir !== undefined ? { homeDir: options.homeDir } : undefined,
+  );
+  if (onboarding) {
+    sectionLines.push('', '---', '', onboarding);
+  }
 
   return `${sectionLines.join('\n')}\n`;
 }
@@ -1413,6 +1427,15 @@ export function formatBlueprint(
       `- **公開鍵フィンガープリント (SPKI SHA-256)**: \`${destructionCert.publicKeyFingerprintSha256}\``,
       `- **ECDSA P-256 デジタル署名 (Base64URL)**: \`${destructionCert.signatureBase64Url}\``,
     );
+    if (options.includeOnboardingFooter !== false) {
+      const onboarding = buildLonginusOnboardingPrompt(
+        lang,
+        options.homeDir !== undefined ? { homeDir: options.homeDir } : undefined,
+      );
+      if (onboarding) {
+        lines.push('', '---', '', onboarding);
+      }
+    }
     return lines.join('\n') + '\n';
   }
 
@@ -1565,5 +1588,14 @@ export function formatBlueprint(
     `- **Public Key Fingerprint (SPKI SHA-256)**: \`${destructionCert.publicKeyFingerprintSha256}\``,
     `- **ECDSA P-256 Digital Signature (Base64URL)**: \`${destructionCert.signatureBase64Url}\``,
   );
+  if (options.includeOnboardingFooter !== false) {
+    const onboarding = buildLonginusOnboardingPrompt(
+      lang,
+      options.homeDir !== undefined ? { homeDir: options.homeDir } : undefined,
+    );
+    if (onboarding) {
+      lines.push('', '---', '', onboarding);
+    }
+  }
   return lines.join('\n') + '\n';
 }

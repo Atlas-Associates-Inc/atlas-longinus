@@ -6,9 +6,9 @@ import { displayText } from './formatter.ts';
 
 const DEFAULT_TOOL_VERSION: string = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.11.0';
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.11.1';
   } catch {
-    return '0.11.0';
+    return '0.11.1';
   }
 })();
 

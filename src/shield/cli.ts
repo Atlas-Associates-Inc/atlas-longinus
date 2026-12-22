@@ -367,6 +367,7 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
         const updateReport = parsed.withUpdate ? await runUpdatePreflight(canonicalTarget, { live: false }) : undefined;
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, parsed.lang, parsed.audience, {
           shieldReport: report,
+          includeOnboardingFooter: false,
           ...(updateReport ? { updateReport } : {}),
         });
         out(formatUnifiedBlueprint(blueprintMarkdown, report, parsed.lang));

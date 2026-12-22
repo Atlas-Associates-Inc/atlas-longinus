@@ -12,13 +12,17 @@ import { proposeRemediations } from './report/remediation.ts';
 import { toSarif } from './report/sarif.ts';
 import { executeDefensiveAudit } from './shield/geminiAnalyzer.ts';
 import {
+  ALL_SKILL_CLIENTS,
   buildLonginusSlashSkill,
   checkCanonicalRepoFreshness,
   computeUpdateDelta,
   formatUpdateReportTable,
+  getLonginusSkillInstallStatus,
+  installLonginusSlashSkill,
   runUpdatePreflight,
   scanCoverageLedgerForDirectory,
   type CoverageGapLedger,
+  type SkillClientSelector,
   type UpdatePreflightReport,
 } from './shield/update-preflight.ts';
 import { SUPPORTED_LANGUAGES } from './types.ts';
@@ -41,7 +45,7 @@ Usage:
       [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
       [--prove] [--prover-mode gemini|dual]
   atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
-  atlas-sovereign skill [--client agy|claude|gemini|cursor]
+  atlas-sovereign skill [--client agy|claude|gemini|cursor|all] [--install] [--format text|json]
   atlas-sovereign self-check [--format table|json]
   atlas-sovereign airlock [--profile <name>] --upstream-cmd <cmd> [--upstream-arg <arg>...]
   atlas-sovereign mcp-config [--profile <name>...] [--client agy|claude|gemini|cursor]
@@ -56,7 +60,8 @@ update inspects multi-stack manifests/lockfiles (Node/JS frameworks, PHP Compose
 Flutter, Python, Rust, Elixir, Go, Ruby, Terraform, Actions, MCP) read-only and emits
 SemVer-constrained Tier 1/Tier 2 upgrade optimal plans and safe cleanup candidates
 (with optional --live OSV.dev batch check and --baseline Before->After delta).
-skill prints a client-specific /longinus slash-command runbook (stdout only; no writes).
+skill prints a client-specific /longinus slash-command runbook (stdout only; zero writes unless --install is passed).
+With --install, it persists a verified zero-dependency runtime to ~/.longinus/atlas-longinus when invoked from an ephemeral temp directory and atomically registers /longinus globally without touching audited target repositories.
 self-check queries the canonical GitHub repo with hooks disabled and fails open offline.
 For upstream arguments starting with '-', use --upstream-arg=--flag.
 Airlock accepts newline-delimited JSON-RPC; select a trusted MCP server program.
@@ -86,7 +91,7 @@ const helpJa = `Atlas Sovereign ${version}
       [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
       [--prove] [--prover-mode gemini|dual]
   atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
-  atlas-sovereign skill [--client agy|claude|gemini|cursor]
+  atlas-sovereign skill [--client agy|claude|gemini|cursor|all] [--install] [--format text|json]
   atlas-sovereign self-check [--format table|json]
   atlas-sovereign airlock [--profile <name>] --upstream-cmd <cmd> [--upstream-arg <arg>...]
   atlas-sovereign mcp-config [--profile <name>...] [--client agy|claude|gemini|cursor]
@@ -101,7 +106,8 @@ const helpJa = `Atlas Sovereign ${version}
 --emit-patch はレビュー専用の unified diff をレポートに含めます。
 update は PHP / 全 JS フレームワークを含む全スタックの依存関係・OSV CVE・不要ファイル候補を
 読み取り専用で解析し、SemVer 制約に基づく非破壊 Tier 1 / Tier 2 最適解と推奨 AI モデルを出力します。
-skill は agy / claude / gemini / cursor 向けの /longinus スラッシュコマンド手順を stdout に生成します。
+skill は agy / claude / gemini / cursor / all 向けの /longinus スラッシュコマンド手順を stdout に生成します（--install 未指定時は書込みゼロ）。
+--install 指定時のみ、一時ディレクトリ実行なら ~/.longinus/atlas-longinus へ永続化した上で各クライアント正規パスへ原子的に常駐登録します（監査対象 repo は非変更）。
 self-check は公式 GitHub 正本の更新有無を Git フック無効のまま安全に確認します（オフライン時は自動継続）。
 '-' で始まる上流引数には --upstream-arg=--flag を使用してください。
 Airlock は改行区切りの JSON-RPC を仲介します。プロファイル:
@@ -150,16 +156,60 @@ export async function main(args: string[]): Promise<number> {
       args: args.slice(1),
       strict: true,
       allowPositionals: true,
-      options: { client: { type: 'string', default: 'agy' } },
+      options: {
+        client: { type: 'string', default: 'agy' },
+        install: { type: 'boolean', default: false },
+        format: { type: 'string', default: 'text' },
+        'persist-runtime': { type: 'boolean', default: false },
+      },
     });
-    if (positionals.length) throw new Error('skill accepts --client only.');
-    const client = values.client as McpConfigClient;
-    if (!['agy', 'claude', 'gemini', 'cursor'].includes(client)) {
-      throw new Error('--client must be agy, claude, gemini or cursor.');
+    if (positionals.length) throw new Error('skill accepts options only.');
+    const client = values.client as SkillClientSelector;
+    if (!['agy', 'claude', 'gemini', 'cursor', 'all'].includes(client)) {
+      throw new Error('--client must be agy, claude, gemini, cursor or all.');
+    }
+    if (!['text', 'json'].includes(values.format!)) {
+      throw new Error('--format must be text or json.');
     }
     const pkgRoot = tryRealpath(fileURLToPath(new URL('../', import.meta.url))) ?? '<LONGINUS_DIR>';
-    const skill = buildLonginusSlashSkill(client, pkgRoot);
-    process.stdout.write(redactSecrets(skill.content));
+    if (values.install) {
+      if (pkgRoot === '<LONGINUS_DIR>') {
+        throw new Error('Cannot resolve LONGINUS package root for --install.');
+      }
+      const receipt = installLonginusSlashSkill({
+        client,
+        pkgRoot,
+        persistRuntime: Boolean(values['persist-runtime']),
+      });
+      if (values.format === 'json') {
+        process.stdout.write(redactSecrets(JSON.stringify(receipt, null, 2) + '\n'));
+      } else {
+        const lines = [
+          `LONGINUS /longinus installed (runtime=${receipt.runtimeRoot}, persistedRuntime=${receipt.persistedRuntime})`,
+          ...receipt.targets.map(t => `- [${t.client}] ${t.path} (${t.bytes} bytes)`),
+        ];
+        process.stdout.write(redactSecrets(lines.join('\n') + '\n'));
+      }
+      return 0;
+    }
+    if (values.format === 'json') {
+      const clients = client === 'all' ? ALL_SKILL_CLIENTS : [client];
+      const payload = {
+        installed: false,
+        status: getLonginusSkillInstallStatus(),
+        skills: clients.map(c => buildLonginusSlashSkill(c, pkgRoot)),
+      };
+      process.stdout.write(redactSecrets(JSON.stringify(payload, null, 2) + '\n'));
+    } else if (client === 'all') {
+      const joined = ALL_SKILL_CLIENTS.map(c => {
+        const s = buildLonginusSlashSkill(c, pkgRoot);
+        return `# [${c}] -> ${s.suggestedInstallPath}\n${s.content}`;
+      }).join('\n');
+      process.stdout.write(redactSecrets(joined));
+    } else {
+      const skill = buildLonginusSlashSkill(client, pkgRoot);
+      process.stdout.write(redactSecrets(skill.content));
+    }
     return 0;
   }
   if (command === 'self-check') {
