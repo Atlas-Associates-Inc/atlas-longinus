@@ -2,6 +2,11 @@ import type { ConsultingAudience, DualProverVerdict, GraphResult, Remediation, R
 import type { AuditReport, ConsultingPostureSummary } from '../shield/types.ts';
 import type { CoverageGapLedger } from '../shield/coverage-ledger.ts';
 import {
+  buildCloudDecisionBrief,
+  classifyFindingDecision,
+  type DecisionBrief,
+} from '../shield/decision-advisor.ts';
+import {
   buildLonginusOnboardingPrompt,
   type UpdatePreflightReport,
 } from '../shield/update-preflight.ts';
@@ -15,6 +20,8 @@ export interface BlueprintFormatOptions {
   shieldReport?: AuditReport;
   updateReport?: UpdatePreflightReport;
   coverageLedger?: CoverageGapLedger;
+  decisionBrief?: DecisionBrief;
+  baselineScore?: { score: number; findingsCount: number };
   homeDir?: string;
   includeOnboardingFooter?: boolean;
 }
@@ -336,7 +343,14 @@ export function formatTable(
   remediations: Remediation[] = [],
   lang: ReportLanguage = 'en',
   coverageLedger?: CoverageGapLedger,
+  decisionBrief?: DecisionBrief,
 ): string {
+  const effectiveBrief =
+    decisionBrief ??
+    buildCloudDecisionBrief({
+      graph,
+      computeMetricsFn: computeConsultingMetrics,
+    });
   if (lang === 'ja') {
     const lines = ['LONGINUS', '重大度    場所      検出内容'];
     for (const finding of graph.findings) {
@@ -363,6 +377,14 @@ export function formatTable(
       lines.push(`修正提案 ${remediation.findingId}: ${localizeRemediationJa(remediation.description)}`);
       if (remediation.diff) lines.push(remediation.diff.trimEnd());
     }
+    const scoreStr =
+      effectiveBrief.beforeScore === null
+        ? 'N/A'
+        : `${effectiveBrief.beforeScore}/100 → ${effectiveBrief.projectedAfterScore ?? effectiveBrief.beforeScore}/100 (+${effectiveBrief.projectedGain}点)`;
+    lines.push(`スコア(前後予測): ${scoreStr} | 温度感: ${effectiveBrief.temperatureLabelJa}`);
+    lines.push(`つまり何が言いたいか: ${effectiveBrief.bottomLineJa}`);
+    lines.push(`改修メリット: ${effectiveBrief.prosSummaryJa[0] ?? '-'}`);
+    lines.push(`改修デメリット: ${effectiveBrief.consSummaryJa[0] ?? '-'}`);
     return lines.join('\n') + '\n';
   }
   const lines = ['LONGINUS', 'SEVERITY  LOCATION  FINDING'];
@@ -388,6 +410,14 @@ export function formatTable(
     lines.push(`PROPOSAL ${remediation.findingId}: ${displayText(remediation.description)}`);
     if (remediation.diff) lines.push(remediation.diff.trimEnd());
   }
+  const scoreStrEn =
+    effectiveBrief.beforeScore === null
+      ? 'N/A'
+      : `${effectiveBrief.beforeScore}/100 -> ${effectiveBrief.projectedAfterScore ?? effectiveBrief.beforeScore}/100 (+${effectiveBrief.projectedGain} pts)`;
+  lines.push(`SCORE (Before -> After): ${scoreStrEn} | Temperature: ${effectiveBrief.temperatureLabelEn}`);
+  lines.push(`BOTTOM LINE: ${effectiveBrief.bottomLineEn}`);
+  lines.push(`PROS: ${effectiveBrief.prosSummaryEn[0] ?? '-'}`);
+  lines.push(`CONS: ${effectiveBrief.consSummaryEn[0] ?? '-'}`);
   return lines.join('\n') + '\n';
 }
 
@@ -1222,9 +1252,18 @@ export function formatUnifiedBlueprint(
     );
   } else {
     for (const f of shieldReport.findings.slice(0, 25)) {
+      const t = f.triage ?? classifyFindingDecision({
+        ruleId: f.ruleId,
+        severity: f.severity,
+        title: f.title,
+        ...(f.orphanAsset !== undefined ? { orphanAsset: f.orphanAsset } : {}),
+      });
       sectionLines.push(
-        `- **[${f.severity.toUpperCase()}]** \`${f.filePath}:${f.line}\` — **${f.title}** (\`${f.ruleId}\` · *${f.stride}* · *${f.cwe}* · *${f.owaspAsvs}*)`,
+        `- **[${f.severity.toUpperCase()} · ${isJa ? t.temperatureLabelJa : t.temperatureLabelEn}]** \`${f.filePath}:${f.line}\` — **${f.title}** (\`${f.ruleId}\` · *${f.stride}* · *${f.cwe}* · *${f.owaspAsvs}*)`,
         `  - ${f.rootCause}`,
+        isJa
+          ? `  - メリット: ${t.prosJa} / デメリット: ${t.consJa}`
+          : `  - Pros: ${t.prosEn} / Cons: ${t.consEn}`,
       );
     }
   }
@@ -1260,6 +1299,17 @@ export function formatBlueprint(
 ): string {
   const { counts, distinctRuleIds, incomplete, unscoped, pillarScores, overallScore, grade } =
     computeConsultingMetrics(graph);
+  const cloudBrief =
+    options.decisionBrief ??
+    buildCloudDecisionBrief({
+      graph,
+      computeMetricsFn: computeConsultingMetrics,
+      ...(options.baselineScore ? { baseline: options.baselineScore } : {}),
+    });
+  const effectiveBrief =
+    unscoped && options.shieldReport?.decisionBrief
+      ? options.shieldReport.decisionBrief
+      : cloudBrief;
   const wbs = computeConsultingWbs({
     graph,
     prover,
@@ -1319,6 +1369,16 @@ export function formatBlueprint(
     }
     lines.push(
       '',
+      '### 100点満点スコア推移・つまり何が言いたいか・改修メリット／デメリット',
+      `- **スコア推移（予測）**: ${effectiveBrief.beforeScore === null ? 'N/A (UNSCOPED)' : `${effectiveBrief.beforeScore}/100 → ${effectiveBrief.projectedAfterScore ?? effectiveBrief.beforeScore}/100 (+${effectiveBrief.projectedGain}点見込み)`}`,
+      `- **改修の必要性温度感**: ${effectiveBrief.temperatureLabelJa}（即時必須 ${effectiveBrief.counts.mustFix} / 推奨 ${effectiveBrief.counts.recommended} / 無理して改修不要 ${effectiveBrief.counts.optionalKeep}）`,
+      ...(effectiveBrief.measuredDelta
+        ? [`- **実測ベースライン比**: ${effectiveBrief.measuredDelta.beforeScore}/100 → ${effectiveBrief.measuredDelta.afterScore}/100 (${effectiveBrief.measuredDelta.delta >= 0 ? `+${effectiveBrief.measuredDelta.delta}` : effectiveBrief.measuredDelta.delta}点)`]
+        : []),
+      `- **つまり何が言いたいか**: ${effectiveBrief.bottomLineJa}`,
+      `- **改修メリット**: ${effectiveBrief.prosSummaryJa.join(' / ')}`,
+      `- **改修デメリット・注意点**: ${effectiveBrief.consSummaryJa.join(' / ')}`,
+      '',
       '### 外部コンサル代替工数・費用明細（WBS 都度積算）',
       '| 作業項目 | 算定根拠 | 専門単価区分 | 工数 (h) | 単価 | 小計 |',
       '| --- | --- | --- | ---: | ---: | ---: |',
@@ -1369,8 +1429,10 @@ export function formatBlueprint(
         const titleJa = RULE_TITLE_JA[finding.ruleId] ?? displayText(finding.title);
         const msgJa = RULE_MESSAGE_JA[finding.ruleId] ?? displayText(finding.message);
         const deepJa = RULE_DEEP_RATIONALE_JA[finding.ruleId];
-        lines.push(`- **[${finding.severity.toUpperCase()}]** \`${displayText(finding.location.file)}:${finding.location.line}\` — **${titleJa}** (\`${finding.ruleId}\` · *${domainJa}*)`);
+        const t = classifyFindingDecision({ ruleId: finding.ruleId, severity: finding.severity, title: titleJa });
+        lines.push(`- **[${finding.severity.toUpperCase()} · ${t.temperatureLabelJa}]** \`${displayText(finding.location.file)}:${finding.location.line}\` — **${titleJa}** (\`${finding.ruleId}\` · *${domainJa}*)`);
         lines.push(`  - ${msgJa}`);
+        lines.push(`  - メリット: ${t.prosJa} / デメリット: ${t.consJa}`);
         if (deepJa) lines.push(`  - ${deepJa}`);
       }
     }
@@ -1483,6 +1545,16 @@ export function formatBlueprint(
   }
   lines.push(
     '',
+    '### 100-Point Score (Before -> After), Bottom Line & Trade-offs',
+    `- **Score Projection**: ${effectiveBrief.beforeScore === null ? 'N/A (UNSCOPED)' : `${effectiveBrief.beforeScore}/100 -> ${effectiveBrief.projectedAfterScore ?? effectiveBrief.beforeScore}/100 (+${effectiveBrief.projectedGain} pts)`}`,
+    `- **Necessity Temperature**: ${effectiveBrief.temperatureLabelEn} (must-fix ${effectiveBrief.counts.mustFix} / recommended ${effectiveBrief.counts.recommended} / optional ${effectiveBrief.counts.optionalKeep})`,
+    ...(effectiveBrief.measuredDelta
+      ? [`- **Measured Baseline Delta**: ${effectiveBrief.measuredDelta.beforeScore}/100 -> ${effectiveBrief.measuredDelta.afterScore}/100 (${effectiveBrief.measuredDelta.delta >= 0 ? `+${effectiveBrief.measuredDelta.delta}` : effectiveBrief.measuredDelta.delta} pts)`]
+      : []),
+    `- **Bottom Line**: ${effectiveBrief.bottomLineEn}`,
+    `- **Pros**: ${effectiveBrief.prosSummaryEn.join(' / ')}`,
+    `- **Cons / Trade-offs**: ${effectiveBrief.consSummaryEn.join(' / ')}`,
+    '',
     '### External Consulting WBS Effort & Fee Breakdown',
     '| Work Item | Basis | Specialist Role | Effort (h) | Rate | Subtotal |',
     '| --- | --- | --- | ---: | ---: | ---: |',
@@ -1530,8 +1602,10 @@ export function formatBlueprint(
   } else {
     for (const finding of [...graph.findings].sort((a, b) => severityRank[a.severity] - severityRank[b.severity])) {
       const deepEn = RULE_DEEP_RATIONALE_EN[finding.ruleId];
-      lines.push(`- **[${finding.severity.toUpperCase()}]** \`${displayText(finding.location.file)}:${finding.location.line}\` — **${displayText(finding.title)}** (\`${finding.ruleId}\` · *${controlDomain(finding.ruleId)}*)`);
+      const t = classifyFindingDecision({ ruleId: finding.ruleId, severity: finding.severity, title: finding.title });
+      lines.push(`- **[${finding.severity.toUpperCase()} · ${t.temperatureLabelEn}]** \`${displayText(finding.location.file)}:${finding.location.line}\` — **${displayText(finding.title)}** (\`${finding.ruleId}\` · *${controlDomain(finding.ruleId)}*)`);
       lines.push(`  - ${displayText(finding.message)}`);
+      lines.push(`  - Pros: ${t.prosEn} / Cons: ${t.consEn}`);
       if (deepEn) lines.push(`  - ${deepEn}`);
     }
   }

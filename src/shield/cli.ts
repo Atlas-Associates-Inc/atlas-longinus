@@ -5,6 +5,7 @@ import { scanDirectory } from '../graph/attack-graph.ts';
 import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
 import { proposeRemediations } from '../report/remediation.ts';
 import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
+import { parseBaselineScoreData } from './decision-advisor.ts';
 import { executeDefensiveAudit, executeDefensiveAuditWithGraph, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { redactSecrets } from './redactor.ts';
 import {
@@ -39,6 +40,7 @@ interface ParsedCliOptions {
   audience: ConsultingAudience;
   mode: AnalysisMode;
   failOn?: SeverityLevel;
+  baselinePath?: string;
 }
 
 function validateFailThreshold(raw: string): SeverityLevel {
@@ -93,6 +95,7 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
   let audience: ConsultingAudience = 'enterprise';
   let explicitMode: AnalysisMode | undefined;
   let failOn: SeverityLevel | undefined;
+  let baselinePath: string | undefined;
   const positionals: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -214,6 +217,21 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
       failOn = validateFailThreshold(arg.slice('--fail-on='.length));
       continue;
     }
+    if (arg === '--baseline') {
+      const val = args[i + 1];
+      if (!val || val.startsWith('-')) {
+        throw new Error('Invalid --baseline value.');
+      }
+      baselinePath = val;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--baseline=')) {
+      const val = arg.slice('--baseline='.length);
+      if (!val) throw new Error('Invalid --baseline value.');
+      baselinePath = val;
+      continue;
+    }
     if (arg.startsWith('-')) {
       throw new Error(`Unknown CLI flag: ${arg}`);
     }
@@ -288,6 +306,7 @@ function parseCliArgs(args: readonly string[]): ParsedCliOptions {
       audience,
       mode: explicitMode ?? (emitBlueprint || emitPrompt ? 'deterministic' : 'gemini-3.8-flash'),
       ...(failOn !== undefined ? { failOn } : {}),
+      ...(baselinePath !== undefined ? { baselinePath } : {}),
     };
   }
 
@@ -349,11 +368,15 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
       const targetPath = parsed.targetPath ?? process.cwd();
       const canonicalTarget = tryCanonicalizePath(targetPath);
       const excludeRelativePrefixes = canonicalTarget === PROJECT_ROOT ? ['test'] : undefined;
+      const baselineScore = parsed.baselinePath
+        ? parseBaselineScoreData(JSON.parse(fsSync.readFileSync(path.resolve(parsed.baselinePath), 'utf8')))
+        : undefined;
       const { report, cloudGraph } = await executeDefensiveAuditWithGraph({
         targetPath: canonicalTarget,
         mode: parsed.mode,
         ...(excludeRelativePrefixes ? { excludeRelativePrefixes } : {}),
         skipConsultingSummary: parsed.emitSarif || parsed.emitPrompt,
+        ...(baselineScore ? { baselineScore } : {}),
       });
 
       if (parsed.emitBlueprint) {

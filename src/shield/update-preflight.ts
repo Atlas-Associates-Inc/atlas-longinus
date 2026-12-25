@@ -16,6 +16,10 @@ import {
   type CoverageGapItem,
   type CoverageGapLedger,
 } from './coverage-ledger.ts';
+import {
+  buildUpdateDecisionBrief,
+  type DecisionBrief,
+} from './decision-advisor.ts';
 export {
   buildCoverageLedgerFromPaths,
   type CoverageGapCategory,
@@ -178,6 +182,8 @@ export interface UpdatePreflightReport {
     reclaimableCaches: CleanupCacheEntry[];
     protectedSamples: string[];
   };
+  hygieneScore: number;
+  decisionBrief: DecisionBrief;
   coverageLedger: CoverageGapLedger;
   recommendedModels: readonly FrontierModelRecommendation[];
 }
@@ -197,6 +203,9 @@ export interface UpdateDeltaReceipt {
   reclaimableBytesBefore: number;
   reclaimableBytesAfter: number;
   reclaimableBytesFreed: number;
+  hygieneScoreBefore: number;
+  hygieneScoreAfter: number;
+  hygieneScoreDelta: number;
 }
 
 export interface CanonicalFreshnessResult {
@@ -1524,6 +1533,15 @@ export async function runUpdatePreflight(
     stacksOverride: walk.stacks,
   });
 
+  const { hygieneScore, decisionBrief } = buildUpdateDecisionBrief({
+    osvVulnerableCount: osvAudit.vulnerablePackageCount,
+    tier1Count: optimalActions.filter((a) => a.tier === 'tier1-safe').length,
+    tier2Count: optimalActions.filter((a) => a.tier === 'tier2-major').length,
+    unpinnedActionsCount: githubActions.unpinnedReferences.length,
+    safeJunkCount: walk.safeAutoDelete.length,
+    reclaimableCachesCount: walk.reclaimableCaches.length,
+  });
+
   return {
     schemaVersion: 2,
     cwd: rootReal,
@@ -1551,6 +1569,8 @@ export async function runUpdatePreflight(
       reclaimableCaches: walk.reclaimableCaches,
       protectedSamples: walk.protectedSamples,
     },
+    hygieneScore,
+    decisionBrief,
     coverageLedger,
     recommendedModels: RECOMMENDED_FRONTIER_MODELS,
   };
@@ -1566,6 +1586,18 @@ export function computeUpdateDelta(
   const sumBytes = (r: UpdatePreflightReport) => r.cleanup.reclaimableCaches.reduce((acc, c) => acc + c.bytes, 0);
   const reclaimBefore = sumBytes(before);
   const reclaimAfter = sumBytes(after);
+  const hygieneBefore =
+    typeof before.hygieneScore === 'number'
+      ? before.hygieneScore
+      : buildUpdateDecisionBrief({
+          osvVulnerableCount: before.osvAudit.vulnerablePackageCount,
+          tier1Count: before.optimalActions.filter((a) => a.tier === 'tier1-safe').length,
+          tier2Count: before.optimalActions.filter((a) => a.tier === 'tier2-major').length,
+          unpinnedActionsCount: before.githubActions.unpinnedReferences.length,
+          safeJunkCount: before.cleanup.safeAutoDelete.length,
+          reclaimableCachesCount: before.cleanup.reclaimableCaches.length,
+        }).hygieneScore;
+  const hygieneAfter = after.hygieneScore;
   return {
     osvVulnerableBefore: before.osvAudit.vulnerablePackageCount,
     osvVulnerableAfter: after.osvAudit.vulnerablePackageCount,
@@ -1581,6 +1613,9 @@ export function computeUpdateDelta(
     reclaimableBytesBefore: reclaimBefore,
     reclaimableBytesAfter: reclaimAfter,
     reclaimableBytesFreed: Math.max(0, reclaimBefore - reclaimAfter),
+    hygieneScoreBefore: hygieneBefore,
+    hygieneScoreAfter: hygieneAfter,
+    hygieneScoreDelta: hygieneAfter - hygieneBefore,
   };
 }
 
@@ -1594,7 +1629,7 @@ export function checkCanonicalRepoFreshness(
 ): CanonicalFreshnessResult {
   const rootReal = fs.realpathSync(path.resolve(longinusRoot));
   const execFn = options?.deps?.execFileFn ?? defaultExecFile;
-  let localVersion = '0.11.1';
+  let localVersion = '0.12.0';
   let zeroDependenciesVerified = false;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootReal, 'package.json'), 'utf8')) as {
@@ -2171,9 +2206,50 @@ export function formatUpdateReportTable(
     }
   }
 
+  if (report.decisionBrief) {
+    const db = report.decisionBrief;
+    lines.push('');
+    lines.push(
+      isJa
+        ? '## 100点満点スコア（改修前 → 改修後）＆「つまり何が言いたいか」'
+        : '## 100-Point Score (Before -> After) & Executive Bottom Line',
+    );
+    lines.push(
+      isJa
+        ? `- **スコア推移（予測）**: ${db.beforeScore ?? report.hygieneScore}/100 → ${db.projectedAfterScore ?? 100}/100 (+${db.projectedGain}点見込み)`
+        : `- **Score Projection**: ${db.beforeScore ?? report.hygieneScore}/100 -> ${db.projectedAfterScore ?? 100}/100 (+${db.projectedGain} pts)`,
+    );
+    lines.push(
+      isJa
+        ? `- **改修の必要性温度感**: ${db.temperatureLabelJa}（即時必須 ${db.counts.mustFix} / 推奨 ${db.counts.recommended} / 任意・様子見OK ${db.counts.optionalKeep}）`
+        : `- **Necessity Temperature**: ${db.temperatureLabelEn} (must-fix ${db.counts.mustFix} / recommended ${db.counts.recommended} / optional ${db.counts.optionalKeep})`,
+    );
+    lines.push(
+      isJa
+        ? `- **つまり何が言いたいか**: ${db.bottomLineJa}`
+        : `- **Bottom Line**: ${db.bottomLineEn}`,
+    );
+    lines.push(
+      isJa
+        ? `- **改修メリット**: ${db.prosSummaryJa.join(' / ')}`
+        : `- **Pros**: ${db.prosSummaryEn.join(' / ')}`,
+    );
+    lines.push(
+      isJa
+        ? `- **改修デメリット・注意点**: ${db.consSummaryJa.join(' / ')}`
+        : `- **Cons / Trade-offs**: ${db.consSummaryEn.join(' / ')}`,
+    );
+  }
+
   if (delta) {
     lines.push('');
     lines.push(isJa ? '## Before -> After 改善証明デルタ' : '## Before -> After Improvement Delta Receipt');
+    const scoreDeltaSign = delta.hygieneScoreDelta >= 0 ? `+${delta.hygieneScoreDelta}` : `${delta.hygieneScoreDelta}`;
+    lines.push(
+      isJa
+        ? `- **健全度スコア (実測)**: ${delta.hygieneScoreBefore}/100 -> ${delta.hygieneScoreAfter}/100 (${scoreDeltaSign}点)`
+        : `- **Hygiene Score (Measured)**: ${delta.hygieneScoreBefore}/100 -> ${delta.hygieneScoreAfter}/100 (${scoreDeltaSign} pts)`,
+    );
     lines.push(
       isJa
         ? `- OSV 脆弱パッケージ: ${delta.osvVulnerableBefore} -> ${delta.osvVulnerableAfter} (削減 ${Math.max(0, -delta.osvVulnerableDelta)} 件) / 回収可能キャッシュ削減: ${delta.reclaimableBytesFreed} bytes`

@@ -472,8 +472,9 @@ test('polyglot generated directories skip broken links, decoy inputs and oversiz
   ]);
   const result = cli(['audit', directory, '--format', 'json']);
   assert.equal(result.status, 0, result.stderr);
-  const { coverageLedger: excludedLedger, ...excludedGraph } = JSON.parse(result.stdout);
+  const { coverageLedger: excludedLedger, decisionBrief: excludedBrief, ...excludedGraph } = JSON.parse(result.stdout);
   assert.ok(Array.isArray(excludedLedger?.gaps));
+  assert.equal(excludedBrief?.scope, 'cloud');
   assert.deepEqual(excludedGraph, graph);
 
   writeFileSync(join(directory, 'build', 'custom.rules'), source);
@@ -504,8 +505,9 @@ test('explicit scan roots inside excluded directories still analyze their own in
     assert.equal(graph.limitations.some(note => note.startsWith('Excluded generated,')), false);
     const result = cli(['audit', scanRoot, '--format', 'json']);
     assert.equal(result.status, 1, result.stderr);
-    const { coverageLedger: subLedger, ...subGraph } = JSON.parse(result.stdout);
+    const { coverageLedger: subLedger, decisionBrief: subBrief, ...subGraph } = JSON.parse(result.stdout);
     assert.ok(Array.isArray(subLedger?.gaps));
+    assert.equal(subBrief?.scope, 'cloud');
     assert.deepEqual(subGraph, graph);
   }
 });
@@ -535,8 +537,9 @@ test('intra-repository non-input and Flutter directory links preserve canonical 
   }
   const result = cli(['audit', directory, '--format', 'json']);
   assert.equal(result.status, 1, result.stderr);
-  const { coverageLedger: canonicalLedger, ...canonicalGraph } = JSON.parse(result.stdout);
+  const { coverageLedger: canonicalLedger, decisionBrief: canonicalBrief, ...canonicalGraph } = JSON.parse(result.stdout);
   assert.ok(Array.isArray(canonicalLedger?.gaps));
+  assert.equal(canonicalBrief?.scope, 'cloud');
   assert.deepEqual(canonicalGraph, graph);
 });
 

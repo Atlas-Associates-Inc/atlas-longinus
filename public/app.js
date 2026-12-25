@@ -18,6 +18,11 @@
   const apiKeyInput = /** @type {HTMLInputElement} */ (document.getElementById('api-key-input'));
   const statusBanner = /** @type {HTMLElement} */ (document.getElementById('status-banner'));
   const overallScoreEl = /** @type {HTMLElement} */ (document.getElementById('overall-score'));
+  const scoreBeforeAfterLine = /** @type {HTMLElement | null} */ (document.getElementById('score-before-after-line'));
+  const triageTempBadge = /** @type {HTMLElement | null} */ (document.getElementById('triage-temp-badge'));
+  const bottomLineText = /** @type {HTMLElement | null} */ (document.getElementById('bottom-line-text'));
+  const prosSummaryText = /** @type {HTMLElement | null} */ (document.getElementById('pros-summary-text'));
+  const consSummaryText = /** @type {HTMLElement | null} */ (document.getElementById('cons-summary-text'));
   const repoMetaLine = /** @type {HTMLElement} */ (document.getElementById('repo-meta-line'));
   const executiveSummaryEl = /** @type {HTMLElement} */ (document.getElementById('executive-summary'));
   const telemetryStrip = /** @type {HTMLElement} */ (document.getElementById('telemetry-strip'));
@@ -67,6 +72,9 @@
   const dialogLocation = /** @type {HTMLElement} */ (document.getElementById('dialog-location'));
   const dialogSnippet = /** @type {HTMLElement} */ (document.getElementById('dialog-snippet'));
   const dialogRootCause = /** @type {HTMLElement} */ (document.getElementById('dialog-root-cause'));
+  const dialogTriageLine = /** @type {HTMLElement | null} */ (document.getElementById('dialog-triage-line'));
+  const dialogProsLine = /** @type {HTMLElement | null} */ (document.getElementById('dialog-pros-line'));
+  const dialogConsLine = /** @type {HTMLElement | null} */ (document.getElementById('dialog-cons-line'));
   const dialogPatch = /** @type {HTMLElement} */ (document.getElementById('dialog-patch'));
   const dialogVerify = /** @type {HTMLElement} */ (document.getElementById('dialog-verify'));
   const copyPatchBtn = /** @type {HTMLButtonElement} */ (document.getElementById('copy-patch-btn'));
@@ -298,6 +306,7 @@
 
     repoMetaLine.textContent = `${report.repoName} • 走査 ${report.scannedFiles} files • ${report.durationMs}ms`;
     executiveSummaryEl.textContent = report.executiveSummary;
+    renderDecisionBrief(report.decisionBrief, isUnscoped);
 
     engineBadge.textContent = report.geminiLiveUsed
       ? `Live ${report.analysisModeUsed} (thinking:${report.reasoningLevelUsed} • store:false)`
@@ -368,6 +377,66 @@
     if (!latestUpdatePlanPayload || latestUpdatePlanPayload.preflight?.cwd !== report.targetPath) {
       latestUpdatePlanPayload = null;
       renderAuditCoverageGaps(report.coverageLedger);
+    }
+  }
+
+  /**
+   * @param {any} brief
+   * @param {boolean} isUnscoped
+   */
+  function renderDecisionBrief(brief, isUnscoped) {
+    const isJa = uiLang === 'ja';
+    if (!brief || isUnscoped || brief.beforeScore === null) {
+      if (scoreBeforeAfterLine) {
+        scoreBeforeAfterLine.textContent = isJa ? '改修前 → 改修後: N/A (UNSCOPED)' : 'Before -> After: N/A (UNSCOPED)';
+      }
+      if (triageTempBadge) {
+        triageTempBadge.className = 'pill pill-blue';
+        triageTempBadge.textContent = isJa ? '未評価' : 'UNSCOPED';
+      }
+      if (bottomLineText) {
+        bottomLineText.textContent = isJa
+          ? 'つまり何が言いたいか: 評価対象ファイルがありません。対象パスを確認してください。'
+          : 'Bottom Line: No evaluable target files; verify target path.';
+      }
+      if (prosSummaryText) prosSummaryText.textContent = isJa ? 'メリット: --' : 'Pros: --';
+      if (consSummaryText) consSummaryText.textContent = isJa ? 'デメリット: --' : 'Cons: --';
+      return;
+    }
+
+    const afterScore = brief.projectedAfterScore ?? brief.beforeScore;
+    const gain = Math.max(0, brief.projectedGain ?? afterScore - brief.beforeScore);
+    if (scoreBeforeAfterLine) {
+      scoreBeforeAfterLine.textContent = isJa
+        ? `改修前 ${brief.beforeScore} → 改修後予測 ${afterScore} / 100 (+${gain}点)`
+        : `Before ${brief.beforeScore} -> Projected ${afterScore} / 100 (+${gain} pts)`;
+    }
+    if (triageTempBadge) {
+      const cls =
+        brief.overallTemperature === 'must-fix'
+          ? 'pill pill-crimson'
+          : brief.overallTemperature === 'recommended'
+            ? 'pill pill-amber'
+            : 'pill pill-emerald';
+      triageTempBadge.className = cls;
+      triageTempBadge.textContent = isJa ? brief.temperatureLabelJa : brief.temperatureLabelEn;
+    }
+    if (bottomLineText) {
+      bottomLineText.textContent = isJa
+        ? `つまり何が言いたいか: ${brief.bottomLineJa}`
+        : `Bottom Line: ${brief.bottomLineEn}`;
+    }
+    if (prosSummaryText) {
+      const list = isJa ? brief.prosSummaryJa : brief.prosSummaryEn;
+      prosSummaryText.textContent = isJa
+        ? `メリット: ${(list || []).join(' / ')}`
+        : `Pros: ${(list || []).join(' / ')}`;
+    }
+    if (consSummaryText) {
+      const list = isJa ? brief.consSummaryJa : brief.consSummaryEn;
+      consSummaryText.textContent = isJa
+        ? `デメリット・注意点: ${(list || []).join(' / ')}`
+        : `Cons / Trade-offs: ${(list || []).join(' / ')}`;
     }
   }
 
@@ -675,12 +744,13 @@
       th.setAttribute('scope', 'row');
       tr.appendChild(th);
       const td = el('td', '', '選択されたスタック範囲で構造的露出は検出されませんでした。');
-      td.setAttribute('colspan', '5');
+      td.setAttribute('colspan', '6');
       tr.appendChild(td);
       findingsTbody.appendChild(tr);
       return;
     }
 
+    const isJa = uiLang === 'ja';
     for (const f of filtered) {
       const tr = el('tr');
 
@@ -689,6 +759,20 @@
       const badge = el('span', severityBadgeClass(f.severity), `${f.ruleId} • ${String(f.severity).toUpperCase()}`);
       th.appendChild(badge);
       tr.appendChild(th);
+
+      const tdTriage = el('td');
+      const t = f.triage;
+      const triageCls =
+        t?.temperature === 'must-fix'
+          ? 'pill pill-crimson'
+          : t?.temperature === 'recommended'
+            ? 'pill pill-amber'
+            : 'pill pill-emerald';
+      const triageTxt = t
+        ? (isJa ? t.temperatureLabelJa : t.temperatureLabelEn)
+        : (isJa ? '未分類' : 'Unclassified');
+      tdTriage.appendChild(el('span', triageCls, triageTxt));
+      tr.appendChild(tdTriage);
 
       tr.appendChild(el('td', '', formatStackLabel(f.stack)));
       tr.appendChild(el('td', 'mono-path', `${f.filePath}:${f.line}`));
@@ -717,6 +801,23 @@
     dialogLocation.textContent = `${finding.filePath} (Line ${finding.line})`;
     dialogSnippet.textContent = finding.snippetRedacted;
     dialogRootCause.textContent = finding.rootCause;
+    const isJa = uiLang === 'ja';
+    const t = finding.triage;
+    if (dialogTriageLine) {
+      dialogTriageLine.textContent = t
+        ? (isJa ? `改修の必要性温度感: ${t.temperatureLabelJa}` : `Necessity Temperature: ${t.temperatureLabelEn}`)
+        : '';
+    }
+    if (dialogProsLine) {
+      dialogProsLine.textContent = t
+        ? (isJa ? `メリット: ${t.prosJa}` : `Pros: ${t.prosEn}`)
+        : '';
+    }
+    if (dialogConsLine) {
+      dialogConsLine.textContent = t
+        ? (isJa ? `デメリット・注意点: ${t.consJa}` : `Cons / Trade-offs: ${t.consEn}`)
+        : '';
+    }
     dialogPatch.textContent = finding.defensivePatch;
     dialogVerify.textContent = finding.verificationHint;
     copyPatchBtn.textContent = 'パッチをコピー';
@@ -1089,6 +1190,7 @@
       'tech-stat-osv-lbl': isJa
         ? 'OSV 依存最適解ロックファイル基盤 (20言語出力)'
         : 'OSV Lockfile Solver Ecosystems (20 Locales)',
+      'th-triage': isJa ? '改修温度感' : 'Triage',
     };
     for (const [id, label] of Object.entries(textMap)) {
       const node = document.getElementById(id);
@@ -1098,6 +1200,14 @@
       langToggleBtn.textContent = isJa ? 'EN / 日本語 (現在: JA)' : 'EN / 日本語 (Active: EN)';
     }
     renderTechCatalog();
+    if (latestReport) {
+      const isUnscoped =
+        latestReport.scannedFiles === 0 ||
+        (Array.isArray(latestReport.stackSummaries) &&
+          latestReport.stackSummaries.every((s) => !s.evaluated));
+      renderDecisionBrief(latestReport.decisionBrief, isUnscoped);
+      renderFindingsTable(latestReport.findings);
+    }
     if (latestUpdatePlanPayload) {
       renderUpdatePlan(latestUpdatePlanPayload);
     } else if (latestReport?.coverageLedger) {

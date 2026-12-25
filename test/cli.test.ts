@@ -1325,7 +1325,7 @@ test('v0.11.1 persistent /longinus installer, /tmp promotion, symlink rejection,
       { cwd: fakeHomeInstall, encoding: 'utf8', env: instEnv },
     );
     assert.equal(persistedVer.status, 0, persistedVer.stderr);
-    assert.equal(persistedVer.stdout, '0.11.1\n');
+    assert.equal(persistedVer.stdout, '0.12.0\n');
 
     const persistedAudit = spawnSync(
       process.execPath,
@@ -1370,6 +1370,147 @@ test('v0.11.1 persistent /longinus installer, /tmp promotion, symlink rejection,
     );
     assert.equal(symRes.status, 2);
     assert.equal(readFileSync(outsideFile, 'utf8'), 'ORIGINAL_UNTOUCHED');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.12.0 100-point Before->After score, bottom-line takeaway, pros/cons, temperature triage, baseline delta & UI safety', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v0120-decision-'));
+  const cleanDir = join(work, 'clean-repo');
+  const vulnDir = join(work, 'vuln-repo');
+  const lowOnlyDir = join(work, 'low-only-repo');
+  const baselineJson = join(work, 'baseline.json');
+  const updateBaselineJson = join(work, 'update-baseline.json');
+  const cloudBaselineJson = join(work, 'cloud-baseline.json');
+  try {
+    mkdirSync(cleanDir, { recursive: true });
+    mkdirSync(vulnDir, { recursive: true });
+    mkdirSync(lowOnlyDir, { recursive: true });
+
+    // Clean JS repo (no vulnerabilities)
+    writeFileSync(join(cleanDir, 'app.ts'), 'export function add(a: number, b: number): number { return a + b; }\n', 'utf8');
+    // Vulnerable repo with critical/high exposure
+    writeFileSync(
+      join(vulnDir, 'index.ts'),
+      'export function render(el: HTMLElement, raw: string) { el.innerHTML = raw; }\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(vulnDir, 'firestore.rules'),
+      'service cloud.firestore { match /databases/{db}/documents { match /{document=**} { allow read, write: if true; } } }\n',
+      'utf8',
+    );
+    // Low-only repo (use math/random -> medium or low? Let's test via direct buildShieldDecisionBrief + CLI)
+    writeFileSync(join(lowOnlyDir, 'app.ts'), 'export const greeting = "ok";\n', 'utf8');
+
+    // (a) Vulnerable repo: Before < Projected After & must-fix
+    const vulnAudit = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), '--audit', vulnDir, '--deterministic'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(vulnAudit.status, 0, vulnAudit.stderr);
+    const vulnReport = JSON.parse(vulnAudit.stdout);
+    assert.ok(vulnReport.decisionBrief, 'decisionBrief must exist on longinus audit');
+    assert.ok(vulnReport.decisionBrief.beforeScore < vulnReport.decisionBrief.projectedAfterScore);
+    assert.equal(vulnReport.decisionBrief.overallTemperature, 'must-fix');
+    assert.match(vulnReport.decisionBrief.bottomLineJa, /点/);
+    assert.ok(vulnReport.decisionBrief.prosSummaryJa.length > 0);
+    assert.ok(vulnReport.decisionBrief.consSummaryJa.length > 0);
+    assert.ok(vulnReport.findings.every((f: { triage?: { temperature?: string } }) => Boolean(f.triage?.temperature)));
+    assert.match(vulnReport.remediationPrompt, /つまり何が言いたいか/);
+    assert.match(vulnReport.remediationPrompt, /無理して改修不要/);
+    writeFileSync(baselineJson, vulnAudit.stdout, 'utf8');
+
+    // (b) Clean repo: optional-keep with "無理して改修" guidance
+    const cleanAudit = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), '--audit', cleanDir, '--deterministic'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(cleanAudit.status, 0, cleanAudit.stderr);
+    const cleanReport = JSON.parse(cleanAudit.stdout);
+    assert.equal(cleanReport.decisionBrief.overallTemperature, 'optional-keep');
+    assert.equal(cleanReport.decisionBrief.beforeScore, 98);
+    assert.match(cleanReport.decisionBrief.bottomLineJa, /無理に改修/);
+
+    // (c) Measured --baseline delta across longinus, atlas-sovereign audit, and update
+    const deltaAudit = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), '--audit', cleanDir, '--deterministic', '--baseline', baselineJson],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(deltaAudit.status, 0, deltaAudit.stderr);
+    const deltaReport = JSON.parse(deltaAudit.stdout);
+    assert.ok(deltaReport.decisionBrief.measuredDelta);
+    assert.equal(deltaReport.decisionBrief.measuredDelta.beforeScore, vulnReport.overallDefenseScore);
+    assert.equal(deltaReport.decisionBrief.measuredDelta.afterScore, cleanReport.overallDefenseScore);
+    assert.ok(deltaReport.decisionBrief.measuredDelta.delta > 0);
+
+    // atlas-sovereign audit (cloud) table, blueprint & --baseline json
+    const cloudVulnJson = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnDir, '--format', 'json'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(cloudVulnJson.status, 1, cloudVulnJson.stderr);
+    const cloudVulnParsed = JSON.parse(cloudVulnJson.stdout);
+    assert.equal(cloudVulnParsed.decisionBrief.scope, 'cloud');
+    assert.equal(cloudVulnParsed.decisionBrief.overallTemperature, 'must-fix');
+    writeFileSync(cloudBaselineJson, cloudVulnJson.stdout, 'utf8');
+
+    const cloudTable = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnDir, '--format', 'table', '--lang', 'ja'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(cloudTable.status, 1, cloudTable.stderr);
+    assert.match(cloudTable.stdout, /つまり何が言いたいか:/);
+    assert.match(cloudTable.stdout, /改修メリット:/);
+    assert.match(cloudTable.stdout, /改修デメリット:/);
+
+    const cloudBlueprint = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', vulnDir, '--format', 'blueprint', '--lang', 'ja', '--baseline', cloudBaselineJson],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(cloudBlueprint.status, 1, cloudBlueprint.stderr);
+    assert.match(cloudBlueprint.stdout, /100点満点スコア推移/);
+    assert.match(cloudBlueprint.stdout, /実測ベースライン比/);
+
+    // atlas-sovereign update hygieneScore & decisionBrief + baseline delta
+    const updBefore = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', vulnDir, '--format', 'json'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(updBefore.status, 0, updBefore.stderr);
+    const updParsed = JSON.parse(updBefore.stdout);
+    assert.equal(typeof updParsed.hygieneScore, 'number');
+    assert.equal(updParsed.decisionBrief.scope, 'update');
+    writeFileSync(updateBaselineJson, updBefore.stdout, 'utf8');
+
+    const updAfter = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', cleanDir, '--format', 'table', '--lang', 'ja', '--baseline', updateBaselineJson],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(updAfter.status, 0, updAfter.stderr);
+    assert.match(updAfter.stdout, /100点満点スコア/);
+    assert.match(updAfter.stdout, /つまり何が言いたいか/);
+    assert.match(updAfter.stdout, /健全度スコア \(実測\)/);
+
+    // (d) Web UI CSP / zero innerHTML / zero inline style= / #tech-stat-osv-val === 10
+    const appJs = readFileSync(join(root, 'public/app.js'), 'utf8');
+    const serverTs = readFileSync(join(root, 'src/shield/server.ts'), 'utf8');
+    assert.equal(/\.innerHTML\s*=/.test(appJs), false, 'public/app.js must not assign innerHTML');
+    assert.match(serverTs, /id="tech-stat-osv-val">10</);
+    assert.match(serverTs, /id="score-before-after-line"/);
+    assert.match(serverTs, /id="triage-temp-badge"/);
+    assert.match(serverTs, /id="decision-brief-box"/);
+    assert.match(serverTs, /id="th-triage"/);
+    assert.equal(/<[^>]*\sstyle="/i.test(serverTs.slice(serverTs.indexOf('<!doctype html'), serverTs.indexOf('</html>'))), false, 'HTML template must have zero inline style attributes');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -1,5 +1,17 @@
 import type { DestructionCertificate } from '../airlock/destruction-certificate.ts';
 import type { CoverageGapLedger } from './coverage-ledger.ts';
+import type {
+  DecisionBrief,
+  FindingDecisionMeta,
+  MeasuredScoreDelta,
+  RemediationTemperature,
+} from './decision-advisor.ts';
+export type {
+  DecisionBrief,
+  FindingDecisionMeta,
+  MeasuredScoreDelta,
+  RemediationTemperature,
+} from './decision-advisor.ts';
 
 export type StackDomain =
   | 'ts-web-api'
@@ -44,6 +56,7 @@ export interface SecurityFinding {
   verificationHint: string;
   source: 'static-rule' | 'gemini-architecture';
   orphanAsset?: boolean;
+  triage?: FindingDecisionMeta;
 }
 
 export interface TrustBoundaryNode {
@@ -197,6 +210,7 @@ export interface AuditReport {
   craftProfile: EngineeringCraftProfile;
   consultingSummary?: ConsultingPostureSummary;
   coverageLedger?: CoverageGapLedger;
+  decisionBrief?: DecisionBrief;
   destructionCertificate: DestructionCertificate;
 }
 

@@ -658,7 +658,37 @@ export async function runStaticRepositoryScan(
               (prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`),
             )
           ) {
-            testFiles += 4;
+            let counted = 0;
+            let testFh: fs.FileHandle | undefined;
+            let testDh: Awaited<ReturnType<typeof fs.opendir>> | undefined;
+            try {
+              testFh = await fs.open(
+                entry.name,
+                fsConstants.O_RDONLY | oDirectory | oNoFollow,
+              );
+              const st1 = await testFh.stat();
+              if (st1.isDirectory()) {
+                testDh = await fs.opendir(entry.name);
+                let seen = 0;
+                for await (const d of testDh) {
+                  if (seen >= 64) break;
+                  seen += 1;
+                  if (d.isFile() && !d.isSymbolicLink() && TEST_FILE_NAME_RE.test(d.name)) {
+                    counted += 1;
+                  }
+                }
+                const st2 = await fs.lstat(entry.name);
+                if (st2.dev !== st1.dev || st2.ino !== st1.ino) {
+                  counted = 0;
+                }
+              }
+            } catch {
+              counted = 0;
+            } finally {
+              await testDh?.close().catch(() => undefined);
+              await testFh?.close().catch(() => undefined);
+            }
+            testFiles += counted > 0 ? counted : 4;
           }
           if (
             excludePrefixes.some(

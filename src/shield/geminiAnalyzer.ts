@@ -10,6 +10,11 @@ import { summarizeGraphForConsulting } from '../report/formatter.ts';
 import type { GraphResult } from '../types.ts';
 import type { CoverageGapLedger } from './coverage-ledger.ts';
 import {
+  buildShieldDecisionBrief,
+  classifyFindingDecision,
+  type DecisionBrief,
+} from './decision-advisor.ts';
+import {
   DEFENSIVE_PATCH_TEMPLATES,
   type DefensivePatchTemplateId,
   redactSecrets,
@@ -890,6 +895,7 @@ export function buildRemediationPrompt(params: {
   repoName: string;
   findings: readonly SecurityFinding[];
   coverageLedger?: CoverageGapLedger;
+  decisionBrief?: DecisionBrief;
 }): string {
   const safeRepoName = sanitizeDisplayLabel(params.repoName);
   const orphanFindings = params.findings.filter((f) => f.orphanAsset === true);
@@ -898,9 +904,33 @@ export function buildRemediationPrompt(params: {
   const lines: string[] = [
     `# ${safeRepoName} セキュリティ修正・検証プロンプト（LONGINUS Shield）`,
     '',
+  ];
+
+  if (params.decisionBrief) {
+    const db = params.decisionBrief;
+    const scoreLine =
+      db.beforeScore === null
+        ? 'N/A (UNSCOPED)'
+        : `${db.beforeScore}/100 → ${db.projectedAfterScore ?? db.beforeScore}/100 (+${db.projectedGain}点見込み)`;
+    lines.push(
+      '## 0. 100点満点スコア（改修前 → 改修後）＆「つまり何が言いたいか」',
+      `- **スコア推移（予測）**: ${scoreLine}`,
+      `- **改修の必要性温度感**: ${db.temperatureLabelJa}（即時必須 ${db.counts.mustFix} / 推奨 ${db.counts.recommended} / 無理して改修不要 ${db.counts.optionalKeep}）`,
+      ...(db.measuredDelta
+        ? [`- **実測ベースライン比**: ${db.measuredDelta.beforeScore}/100 → ${db.measuredDelta.afterScore}/100 (${db.measuredDelta.delta >= 0 ? `+${db.measuredDelta.delta}` : db.measuredDelta.delta}点)`]
+        : []),
+      `- **つまり何が言いたいか**: ${db.bottomLineJa}`,
+      `- **改修メリット**: ${db.prosSummaryJa.join(' / ')}`,
+      `- **改修デメリット・注意点**: ${db.consSummaryJa.join(' / ')}`,
+      '- ※ `🟢 無理して改修不要（現状維持OK）` の項目はリスクより変更コストが大きいため、無理に編集せず現状維持とすること。',
+      '',
+    );
+  }
+
+  lines.push(
     `⚠️ 第一原理ガード（必須）: ${FIRST_PRINCIPLES_REMEDIATION_GUARD_JA}`,
     '- git commit / git push / 本番デプロイは明示の Go があるまで実行しないこと。',
-  ];
+  );
 
   if (orphanFindings.length > 0) {
     lines.push(
@@ -1073,6 +1103,7 @@ export async function executeDefensiveAuditWithGraph(params: {
   excludeRelativePrefixes?: string[];
   scanOptions?: ScanOptions;
   skipConsultingSummary?: boolean;
+  baselineScore?: { score: number; findingsCount: number };
 }): Promise<{ report: AuditReport; cloudGraph?: GraphResult }> {
   const startedAt = performance.now();
   const mergedScanOptions: ScanOptions = {
@@ -1185,11 +1216,33 @@ export async function executeDefensiveAuditWithGraph(params: {
       ? 0
       : Math.round(stackAvg * 0.65 + strideAvg * 0.35);
 
+  const triagedFindings: SecurityFinding[] = mergedFindings.map((f) => ({
+    ...f,
+    triage:
+      f.triage ??
+      classifyFindingDecision({
+        ruleId: f.ruleId,
+        severity: f.severity,
+        title: f.title,
+        ...(f.orphanAsset !== undefined ? { orphanAsset: f.orphanAsset } : {}),
+      }),
+  }));
+
+  const decisionBrief = buildShieldDecisionBrief({
+    scannedFiles: scan.scannedFiles,
+    overallDefenseScore,
+    stackSummaries,
+    strideMatrix,
+    findings: triagedFindings,
+    ...(params.baselineScore ? { baseline: params.baselineScore } : {}),
+  });
+
   const destructionCertificate = executeZeroDiskMemoryAttestation(scan.architectureDigest);
   const remediationPrompt = buildRemediationPrompt({
     repoName: scan.repoName,
-    findings: mergedFindings,
+    findings: triagedFindings,
     ...(scan.coverageLedger ? { coverageLedger: scan.coverageLedger } : {}),
+    decisionBrief,
   });
   const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
 
@@ -1216,9 +1269,10 @@ export async function executeDefensiveAuditWithGraph(params: {
     strideMatrix,
     stackSummaries,
     trustGraph: scan.trustGraph,
-    findings: mergedFindings,
+    findings: triagedFindings,
     craftProfile: scan.craftProfile,
     ...(scan.coverageLedger ? { coverageLedger: scan.coverageLedger } : {}),
+    decisionBrief,
     destructionCertificate,
   };
 
@@ -1255,6 +1309,7 @@ export async function executeDefensiveAudit(params: {
   excludeRelativePrefixes?: string[];
   scanOptions?: ScanOptions;
   skipConsultingSummary?: boolean;
+  baselineScore?: { score: number; findingsCount: number };
 }): Promise<AuditReport> {
   const { report } = await executeDefensiveAuditWithGraph(params);
   return report;

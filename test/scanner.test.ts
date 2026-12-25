@@ -1730,6 +1730,8 @@ describe('Longinus Defensive Security Invariants', () => {
       assert.equal(auditJson.consultingSummary.cloudScanStatus, 'COMPLETE');
       assert.ok(auditJson.consultingSummary.attackPathsCount >= 1);
       assert.ok(auditJson.consultingSummary.wbsByAudience.enterprise.totalJpy > auditJson.consultingSummary.wbsByAudience.sme.totalJpy);
+      assert.ok(auditJson.decisionBrief);
+      assert.ok(auditJson.findings.every((f: { triage?: { temperature?: string } }) => Boolean(f.triage?.temperature)));
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

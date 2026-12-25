@@ -96,6 +96,10 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `package.json`, `TASK_PLAN.md`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/shield/update-preflight.ts`, `src/cli.ts`, `src/report/formatter.ts`, `src/shield/cli.ts`, `src/shield/server.ts`, `README.md`, `test/phase2.test.ts`, `test/cli.test.ts`
   - 内容: Cursor 正規グローバルパス（`~/.cursor/commands/longinus.md`）への是正、`skill --client agy|claude|gemini|cursor|all [--install] [--format text|json]` による `/tmp` 一時クローンからの `~/.longinus/atlas-longinus`（`0o700`）永続化＆シンボリックリンク拒否・原子的 `0o600` 書込み、フック無効自己修復ブートストラップ、未常駐時のみ Blueprint/Update 末尾に1回だけ出す20言語 `Yes / No` オンボーディング導線、および隔離 `HOME` 回帰テストを追加する。
   - やらないこと: 監査対象 repo への書込み、`--install` 未指定時のファイル生成、外部 npm 依存の追加、サイト側リポジトリの編集、無承認の `git commit` / `push`。
+- [x] **Task-13: 100点満点スコア（改修前→後）・「つまり何が言いたいか」簡潔提言・メリット／デメリット・必要性温度感トリアージ (v0.12.0)**
+  - 対象ファイル: `package.json`, `src/shield/decision-advisor.ts`, `src/shield/types.ts`, `src/shield/scanner.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/update-preflight.ts`, `src/report/formatter.ts`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/cli.ts`, `src/shield/cli.ts`, `src/shield/server.ts`, `public/styles.css`, `public/app.js`, `test/decision-advisor.test.ts`, `test/phase2.test.ts`, `test/cli.test.ts`, `test/scanner.test.ts`, `TASK_PLAN.md`, `README.md`
+  - 内容: 純粋型依存リーフ `decision-advisor.ts` による10ドメインのメリット／デメリット・温度感（`must-fix` / `recommended` / `optional-keep`）・100点満点前後予測＆実測 `--baseline` デルタ・簡潔結論（`つまり何が言いたいか`）を全 CLI・Blueprint・Update・プロンプト・Web UI（Trusted Types 準拠・ゼロ `innerHTML`・ゼロ inline `style`）へ統合し、`#tech-stat-osv-val` を `10` に更新する。
+  - やらないこと: 外部 npm 依存の追加、`test/phase2.test.ts` の `scan/unsafe-path` 互換破壊、無承認の `git commit` / `push` / release。
 
 ---
 

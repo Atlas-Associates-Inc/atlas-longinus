@@ -502,12 +502,21 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
           <span class="score-numeral" id="overall-score">--</span>
           <span class="score-unit">/ 100</span>
         </div>
+        <p class="score-before-after" id="score-before-after-line">改修前 → 改修後: -- / 100</p>
         <p class="score-caption" id="repo-meta-line">監査待機中</p>
       </article>
 
       <article class="card metric-summary-card">
-        <p class="eyebrow">EXECUTIVE PREVENTIVE BRIEF</p>
+        <div class="summary-head-row">
+          <p class="eyebrow">EXECUTIVE PREVENTIVE BRIEF</p>
+          <span class="pill pill-emerald" id="triage-temp-badge">待機中</span>
+        </div>
         <p class="executive-text" id="executive-summary">ローカルリポジトリを選択して予防脅威分析を開始してください。</p>
+        <div class="decision-brief-box" id="decision-brief-box">
+          <p class="decision-line" id="bottom-line-text"><strong>つまり何が言いたいか:</strong> 監査を実行すると、100点満点スコア推移・必要性温度感・メリット／デメリットを簡潔に提言します。</p>
+          <p class="decision-sub" id="pros-summary-text">メリット: --</p>
+          <p class="decision-sub" id="cons-summary-text">デメリット: --</p>
+        </div>
         <div class="telemetry-strip" id="telemetry-strip"></div>
       </article>
     </section>
@@ -573,7 +582,7 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
             <div class="tech-stat-label" id="tech-stat-total-lbl">対応インフラ・言語・FW・パッケージ</div>
           </div>
           <div class="tech-stat-card">
-            <div class="tech-stat-numeral" id="tech-stat-osv-val">8</div>
+            <div class="tech-stat-numeral" id="tech-stat-osv-val">10</div>
             <div class="tech-stat-label" id="tech-stat-osv-lbl">OSV 依存最適解ロックファイル基盤 (20言語出力)</div>
           </div>
         </div>
@@ -653,6 +662,7 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
           <thead>
             <tr>
               <th scope="col">Rule / 深刻度</th>
+              <th scope="col" id="th-triage">改修温度感</th>
               <th scope="col">スタック</th>
               <th scope="col">対象ファイル</th>
               <th scope="col">脅威分類 (STRIDE / CWE)</th>
@@ -709,6 +719,9 @@ function renderIndexHtml(nonce: string, csrfToken: string): string {
       <div class="dialog-section">
         <h4 class="sub-heading">構造的な根本原因（なぜ狙われやすいか）</h4>
         <p class="dialog-prose" id="dialog-root-cause"></p>
+        <p class="dialog-prose dialog-triage-line" id="dialog-triage-line"></p>
+        <p class="dialog-prose" id="dialog-pros-line"></p>
+        <p class="dialog-prose" id="dialog-cons-line"></p>
       </div>
 
       <div class="dialog-section">

@@ -7,9 +7,13 @@ import { runStdioProxy } from './airlock/stdio-proxy.ts';
 import { buildMcpConfig, getAirlockProfile } from './airlock/profiles.ts';
 import { redactSecrets, sanitizeTelemetry } from './airlock/sanitizer.ts';
 import { runProver } from './prove/dual-prover.ts';
-import { formatBlueprint, formatTable, meetsThreshold } from './report/formatter.ts';
+import { formatBlueprint, formatTable, meetsThreshold, summarizeGraphForConsulting } from './report/formatter.ts';
 import { proposeRemediations } from './report/remediation.ts';
 import { toSarif } from './report/sarif.ts';
+import {
+  buildCloudDecisionBrief,
+  parseBaselineScoreData,
+} from './shield/decision-advisor.ts';
 import { executeDefensiveAudit } from './shield/geminiAnalyzer.ts';
 import {
   ALL_SKILL_CLIENTS,
@@ -289,6 +293,7 @@ export async function main(args: string[]): Promise<number> {
     'fail-on': { type: 'string', default: 'high' },
     'emit-patch': { type: 'boolean', default: false },
     'with-update': { type: 'boolean', default: false },
+    baseline: { type: 'string' },
     prove: { type: 'boolean', default: false },
     'prover-mode': { type: 'string', default: 'gemini' },
   } });
@@ -301,8 +306,25 @@ export async function main(args: string[]): Promise<number> {
   if (!['gemini', 'dual'].includes(values['prover-mode']!)) throw new Error('--prover-mode must be gemini or dual.');
   const audience = values.audience as ConsultingAudience;
   const directory = resolve(positionals[0]);
+  const baselineScore = values.baseline
+    ? parseBaselineScoreData(JSON.parse(readFileSync(resolve(values.baseline), 'utf8')))
+    : undefined;
   const graph = scanDirectory(directory);
   const incomplete = graph.findings.some(finding => finding.ruleId.startsWith('scan/'));
+  const cloudDecisionBrief = !incomplete
+    ? buildCloudDecisionBrief({
+        graph,
+        computeMetricsFn: (g) => {
+          const s = summarizeGraphForConsulting(g);
+          return {
+            overallScore: s.cloudMaturityScore ?? 0,
+            incomplete: s.cloudScanStatus === 'INCOMPLETE',
+            unscoped: s.cloudScanStatus === 'UNSCOPED',
+          };
+        },
+        ...(baselineScore ? { baseline: baselineScore } : {}),
+      })
+    : undefined;
   // A provider cannot turn an incomplete local scan into a successful gate.
   const prover = values.prove && !incomplete ? await runProver(graph, { mode: values['prover-mode'] as ProverMode }) : undefined;
   const remediations = values['emit-patch'] ? proposeRemediations(graph.findings, directory) : [];
@@ -315,6 +337,7 @@ export async function main(args: string[]): Promise<number> {
         targetPath: realDir,
         mode: 'deterministic',
         ...(selfRoot && realDir === selfRoot ? { excludeRelativePrefixes: ['test'] } : {}),
+        ...(baselineScore ? { baselineScore } : {}),
       });
     } catch {
       shieldReport = undefined;
@@ -340,10 +363,10 @@ export async function main(args: string[]): Promise<number> {
       coverageLedger = undefined;
     }
   }
-  const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang, coverageLedger)
-    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport, coverageLedger })
+  const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang, coverageLedger, cloudDecisionBrief)
+    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport, coverageLedger, ...(cloudDecisionBrief ? { decisionBrief: cloudDecisionBrief } : {}), ...(baselineScore ? { baselineScore } : {}) })
     : JSON.stringify(JSON.parse(redactSecrets(JSON.stringify(values.format === 'sarif' ? toSarif(graph, version, prover, remediations, coverageLedger)
-      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(coverageLedger ? { coverageLedger } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
+      : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(coverageLedger ? { coverageLedger } : {}), ...(cloudDecisionBrief ? { decisionBrief: cloudDecisionBrief } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
   process.stdout.write(values.format === 'table' || values.format === 'blueprint' ? redactSecrets(report) : report);
   if (incomplete || prover?.status === 'ERROR') return 2;
   return prover?.status === 'BLOCKER' || meetsThreshold(graph, values['fail-on'] as Severity) ? 1 : 0;

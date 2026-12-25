@@ -1112,6 +1112,54 @@ dialog::backdrop {
   color: var(--text-primary);
 }
 
+.summary-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.score-before-after {
+  margin: 0.25rem 0 0.2rem 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--blue-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.decision-brief-box {
+  margin-block: 0.65rem;
+  padding: 0.68rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  border-inline-start: 3px solid var(--blue);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.decision-line {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.decision-sub {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.dialog-triage-line {
+  margin-block-start: 0.5rem;
+  font-weight: 600;
+  color: var(--blue-ink);
+}
+
 .code-block {
   margin: 0;
   padding: 0.8rem 0.95rem;
