@@ -1,14 +1,18 @@
 import type { DestructionCertificate } from '../airlock/destruction-certificate.ts';
 import type { CoverageGapLedger } from './coverage-ledger.ts';
 import type {
+  BaselineScope,
   DecisionBrief,
   FindingDecisionMeta,
+  FindingTemperature,
   MeasuredScoreDelta,
   RemediationTemperature,
 } from './decision-advisor.ts';
 export type {
+  BaselineScope,
   DecisionBrief,
   FindingDecisionMeta,
+  FindingTemperature,
   MeasuredScoreDelta,
   RemediationTemperature,
 } from './decision-advisor.ts';

@@ -7,15 +7,24 @@ import type {
 } from './types.ts';
 
 /**
- * Remediation urgency / necessity temperature.
+ * Per-finding actionable temperature.
  * - `must-fix`: Critical/Blocker or active High risk; fix immediately.
  * - `recommended`: Orphan High or Medium risk; fix when capacity permits.
- * - `optional-keep`: Low/Info or clean posture; do NOT force risky edits.
+ * - `optional-keep`: Low/Info posture; do NOT force risky edits.
  */
-export type RemediationTemperature = 'must-fix' | 'recommended' | 'optional-keep';
+export type FindingTemperature = 'must-fix' | 'recommended' | 'optional-keep';
+
+/**
+ * Overall remediation necessity / evaluation temperature.
+ * Adds `unevaluated` when a target layer is UNSCOPED, INCOMPLETE, or offline OSV-unverified
+ * so LONGINUS never falsely proclaims `🟢 Safe to Keep As-Is` on uninspected inputs.
+ */
+export type RemediationTemperature = FindingTemperature | 'unevaluated';
+
+export type BaselineScope = 'shield' | 'cloud' | 'update';
 
 export interface FindingDecisionMeta {
-  temperature: RemediationTemperature;
+  temperature: FindingTemperature;
   temperatureLabelJa: string;
   temperatureLabelEn: string;
   prosJa: string;
@@ -26,7 +35,7 @@ export interface FindingDecisionMeta {
 }
 
 export interface MeasuredScoreDelta {
-  source: 'shield' | 'cloud' | 'update';
+  source: BaselineScope;
   beforeScore: number;
   afterScore: number;
   delta: number;
@@ -35,7 +44,7 @@ export interface MeasuredScoreDelta {
 }
 
 export interface DecisionBrief {
-  scope: 'shield' | 'cloud' | 'update';
+  scope: BaselineScope | 'unified';
   /** Current measured score (0-100), or null when unscoped/incomplete. */
   beforeScore: number | null;
   /** Projected score after applying `must-fix` + `recommended` actions (0-100), or null. */
@@ -91,6 +100,10 @@ const TEMPERATURE_LABELS: Record<RemediationTemperature, { ja: string; en: strin
   'optional-keep': {
     ja: '🟢 無理して改修不要（現状維持OK）',
     en: '🟢 Optional / Safe to Keep As-Is',
+  },
+  unevaluated: {
+    ja: '⚪ 未評価・未照合（安全証明外）',
+    en: '⚪ Unevaluated / Unverified Scope',
   },
 };
 
@@ -236,7 +249,7 @@ export function inferDecisionDomain(ruleId: string, textHint = ''): DecisionDoma
 export function classifyTemperatureFromSeverity(
   severity: Severity | SecurityFinding['severity'],
   orphanAsset = false,
-): RemediationTemperature {
+): FindingTemperature {
   if (severity === 'critical' || severity === 'blocker') return 'must-fix';
   if (severity === 'high') return orphanAsset ? 'recommended' : 'must-fix';
   if (severity === 'medium') return 'recommended';
@@ -349,7 +362,7 @@ function summarizeProsCons(metas: readonly FindingDecisionMeta[], maxItems = 3):
 } {
   const seenDomains = new Set<DecisionDomainId>();
   const ordered = [...metas].sort((a, b) => {
-    const rank: Record<RemediationTemperature, number> = {
+    const rank: Record<FindingTemperature, number> = {
       'must-fix': 0,
       recommended: 1,
       'optional-keep': 2,
@@ -372,7 +385,7 @@ function summarizeProsCons(metas: readonly FindingDecisionMeta[], maxItems = 3):
   return { prosJa, prosEn, consJa, consEn };
 }
 
-function overallTempFromCounts(counts: { mustFix: number; recommended: number; optionalKeep: number }): RemediationTemperature {
+function overallTempFromCounts(counts: { mustFix: number; recommended: number; optionalKeep: number }): FindingTemperature {
   if (counts.mustFix > 0) return 'must-fix';
   if (counts.recommended > 0) return 'recommended';
   return 'optional-keep';
@@ -386,6 +399,7 @@ function pickBottomLine(params: {
   temp: RemediationTemperature;
   unscoped?: boolean;
   incomplete?: boolean;
+  codeFilesDetected?: number;
 }): { ja: string; en: string } {
   if (params.incomplete) {
     return {
@@ -394,9 +408,15 @@ function pickBottomLine(params: {
     };
   }
   if (params.unscoped || params.beforeScore === null || params.projectedAfterScore === null) {
+    if (params.scope === 'cloud' && (params.codeFilesDetected ?? 0) > 0) {
+      return {
+        ja: `クラウドIaC・Rulesが0件のためクラウド層は未評価（UNSCOPED）です。アプリコードが ${params.codeFilesDetected} 件検出されているため、安全と判断せず \`longinus --audit <dir>\` または \`--format blueprint\` でコード層を監査してください。`,
+        en: `Cloud IaC/Rules layer is UNSCOPED (0 cloud config files), while ${params.codeFilesDetected} application source file(s) exist. Do NOT treat as safe—run \`longinus --audit <dir>\` or \`--format blueprint\` to audit application code.`,
+      };
+    }
     return {
-      ja: '評価対象ファイルが0件（UNSCOPED）のため無理に改修する必要はありません。対象ディレクトリを確認してください。',
-      en: 'No evaluable target files (UNSCOPED); no edits needed—verify the target directory path.',
+      ja: '評価対象の構成・コードファイルが0件（UNSCOPED）のため未評価です（安全証明ではありません）。対象ディレクトリのパスを確認してください。',
+      en: 'Zero evaluable target files detected (UNSCOPED — not a safety guarantee). Verify the target directory path.',
     };
   }
   const b = params.beforeScore;
@@ -450,7 +470,7 @@ export function buildShieldDecisionBrief(params: {
     recommended: metas.filter((m) => m.temperature === 'recommended').length,
     optionalKeep: metas.filter((m) => m.temperature === 'optional-keep').length,
   };
-  const temp = overallTempFromCounts(counts);
+  const temp: RemediationTemperature = unscoped ? 'unevaluated' : overallTempFromCounts(counts);
 
   const remainingFindings = params.findings.filter((f) => {
     const m = f.triage ?? classifyFindingDecision({
@@ -491,10 +511,18 @@ export function buildShieldDecisionBrief(params: {
   const pc = summarizeProsCons(metas);
   const labels = TEMPERATURE_LABELS[temp];
 
-  const defaultProsJa = ['現行の防御構成と既存テスト・CDN/互換性を壊さず維持できる。'];
-  const defaultProsEn = ['Preserves current hardening, test stability, and production compatibility.'];
-  const defaultConsJa = ['無理にリファクタリングすると不要なバグ・回帰コストだけが増える。'];
-  const defaultConsEn = ['Forcing unnecessary refactors only adds regression risk and engineering overhead.'];
+  const defaultProsJa = unscoped
+    ? ['未評価状態のまま誤って「安全」と判断する見落とし事故を防げる。']
+    : ['現行の防御構成と既存テスト・CDN/互換性を壊さず維持できる。'];
+  const defaultProsEn = unscoped
+    ? ['Prevents false-safe assumptions when zero files were in scope for this layer.']
+    : ['Preserves current hardening, test stability, and production compatibility.'];
+  const defaultConsJa = unscoped
+    ? ['対象層のファイルが未提出またはスコープ外のため、適切な監査モードまたはパス指定が必要。']
+    : ['無理にリファクタリングすると不要なバグ・回帰コストだけが増える。'];
+  const defaultConsEn = unscoped
+    ? ['No files were in scope for this analyzer; verify target path or run the matching stack analyzer.']
+    : ['Forcing unnecessary refactors only adds regression risk and engineering overhead.'];
 
   const measuredDelta: MeasuredScoreDelta | undefined =
     params.baseline && beforeScore !== null
@@ -531,21 +559,23 @@ export function buildCloudDecisionBrief(params: {
   graph: GraphResult;
   computeMetricsFn: (g: GraphResult) => { overallScore: number; incomplete: boolean; unscoped: boolean };
   baseline?: { score: number; findingsCount: number };
+  codeFilesDetected?: number;
 }): DecisionBrief {
   const current = params.computeMetricsFn(params.graph);
-  const metas = params.graph.findings.map((f) =>
-    classifyFindingDecision({ ruleId: f.ruleId, severity: f.severity, title: f.title }),
-  );
+  const metas = params.graph.findings
+    .filter((f) => !f.ruleId.startsWith('scan/'))
+    .map((f) => classifyFindingDecision({ ruleId: f.ruleId, severity: f.severity, title: f.title }));
   const counts = {
     mustFix: metas.filter((m) => m.temperature === 'must-fix').length,
     recommended: metas.filter((m) => m.temperature === 'recommended').length,
     optionalKeep: metas.filter((m) => m.temperature === 'optional-keep').length,
   };
-  const temp = overallTempFromCounts(counts);
+  const unevaluated = current.incomplete || current.unscoped;
+  const temp: RemediationTemperature = unevaluated ? 'unevaluated' : overallTempFromCounts(counts);
 
   let beforeScore: number | null = null;
   let projectedAfterScore: number | null = null;
-  if (!current.incomplete && !current.unscoped) {
+  if (!unevaluated) {
     beforeScore = clampScore(current.overallScore);
     const keptFindings = params.graph.findings.filter((f) => {
       const m = classifyFindingDecision({ ruleId: f.ruleId, severity: f.severity, title: f.title });
@@ -572,6 +602,7 @@ export function buildCloudDecisionBrief(params: {
     temp,
     unscoped: current.unscoped,
     incomplete: current.incomplete,
+    ...(params.codeFilesDetected !== undefined ? { codeFilesDetected: params.codeFilesDetected } : {}),
   });
   const pc = summarizeProsCons(metas);
   const labels = TEMPERATURE_LABELS[temp];
@@ -602,19 +633,126 @@ export function buildCloudDecisionBrief(params: {
     prosSummaryJa:
       pc.prosJa.length > 0
         ? pc.prosJa
-        : ['現行クラウド境界の安定運用と既存サービス疎通を維持できる。'],
+        : unevaluated
+          ? ['未検査のコード・構成を誤って「安全」と見なすリスクを防止できる。']
+          : ['現行クラウド境界の安定運用と既存サービス疎通を維持できる。'],
     prosSummaryEn:
       pc.prosEn.length > 0
         ? pc.prosEn
-        : ['Preserves current cloud boundary stability and live service connectivity.'],
+        : unevaluated
+          ? ['Prevents misinterpreting an unscoped cloud scan as a clean security sign-off.']
+          : ['Preserves current cloud boundary stability and live service connectivity.'],
     consSummaryJa:
       pc.consJa.length > 0
         ? pc.consJa
-        : ['無理に設定変更すると疎通断・権限エラー等の運用事故を招く恐れがある。'],
+        : unevaluated
+          ? ['クラウドIaC/Rules以外（アプリコード層）のリスクは `longinus --audit` で別途検査が必要。']
+          : ['無理に設定変更すると疎通断・権限エラー等の運用事故を招く恐れがある。'],
     consSummaryEn:
       pc.consEn.length > 0
         ? pc.consEn
-        : ['Unnecessary configuration churn risks connectivity outages or IAM denials.'],
+        : unevaluated
+          ? ['Application code risks outside Cloud IaC/Rules require running `longinus --audit`.']
+          : ['Unnecessary configuration churn risks connectivity outages or IAM denials.'],
+    counts,
+  };
+}
+
+/**
+ * Unifies Cloud L0 and 4-Stack Code Shield decision briefs for unified Blueprints so Section 1
+ * never claims `🟢 Safe` when Code Shield found `🔴 Must-Fix` (or vice versa).
+ */
+export function mergeCloudAndShieldDecisionBriefs(
+  cloudBrief: DecisionBrief,
+  shieldBrief?: DecisionBrief,
+): DecisionBrief {
+  if (!shieldBrief) return cloudBrief;
+  const cloudEval = cloudBrief.overallTemperature !== 'unevaluated' && cloudBrief.beforeScore !== null;
+  const shieldEval = shieldBrief.overallTemperature !== 'unevaluated' && shieldBrief.beforeScore !== null;
+
+  if (!cloudEval && shieldEval) {
+    const sBefore = shieldBrief.beforeScore!;
+    const sAfter = shieldBrief.projectedAfterScore ?? sBefore;
+    return {
+      ...shieldBrief,
+      bottomLineJa: `[クラウドIaC層: 未評価 / コード＆機密層 ${sBefore}→${sAfter}/100] ${shieldBrief.bottomLineJa}`,
+      bottomLineEn: `[Cloud IaC: UNSCOPED / Code Shield ${sBefore}->${sAfter}/100] ${shieldBrief.bottomLineEn}`,
+    };
+  }
+  if (cloudEval && !shieldEval) {
+    return cloudBrief;
+  }
+  if (!cloudEval && !shieldEval) {
+    return cloudBrief;
+  }
+
+  const rank: Record<RemediationTemperature, number> = {
+    'must-fix': 0,
+    recommended: 1,
+    'optional-keep': 2,
+    unevaluated: 3,
+  };
+  const stricterTemp =
+    rank[cloudBrief.overallTemperature] <= rank[shieldBrief.overallTemperature]
+      ? cloudBrief.overallTemperature
+      : shieldBrief.overallTemperature;
+  const labels = TEMPERATURE_LABELS[stricterTemp];
+
+  const cBefore = cloudBrief.beforeScore!;
+  const cAfter = cloudBrief.projectedAfterScore ?? cBefore;
+  const sBefore = shieldBrief.beforeScore!;
+  const sAfter = shieldBrief.projectedAfterScore ?? sBefore;
+  const beforeScore = clampScore((cBefore + sBefore) / 2);
+  const projectedAfterScore = Math.max(beforeScore, clampScore((cAfter + sAfter) / 2));
+  const projectedGain = Math.max(0, projectedAfterScore - beforeScore);
+  const counts = {
+    mustFix: cloudBrief.counts.mustFix + shieldBrief.counts.mustFix,
+    recommended: cloudBrief.counts.recommended + shieldBrief.counts.recommended,
+    optionalKeep: cloudBrief.counts.optionalKeep + shieldBrief.counts.optionalKeep,
+  };
+
+  const layerNoteJa = `クラウド層 ${cBefore}→${cAfter}/100・コード層 ${sBefore}→${sAfter}/100（統合 ${beforeScore}→${projectedAfterScore}/100、+${projectedGain}点見込み）`;
+  const layerNoteEn = `Cloud ${cBefore}->${cAfter}/100 · Code ${sBefore}->${sAfter}/100 (Unified ${beforeScore}->${projectedAfterScore}/100, +${projectedGain} pts)`;
+
+  const bottomLine =
+    stricterTemp === 'must-fix'
+      ? {
+          ja: `${layerNoteJa}。即時対応必須が計 ${counts.mustFix} 件あるため、ここだけ最優先で改修すべきです。`,
+          en: `${layerNoteEn}. ${counts.mustFix} must-fix item(s) across Cloud + Code—remediate those first.`,
+        }
+      : stricterTemp === 'recommended'
+        ? {
+            ja: `${layerNoteJa}。致命的な公開・漏洩はないため、推奨 ${counts.recommended} 件を余力のあるスプリントで段階改修するのが賢明です。`,
+            en: `${layerNoteEn}. No critical exposures; schedule ${counts.recommended} recommended fix(es) when convenient.`,
+          }
+        : {
+            ja: `${layerNoteJa}。クラウド層・コード層ともに無理して改修する必要はなく、現状維持＋CIゲート継続監視で十分安全です。`,
+            en: `${layerNoteEn}. Both Cloud and Code layers are healthy—no forced edits needed; keep as-is with CI monitoring.`,
+          };
+
+  const primaryFirst =
+    rank[shieldBrief.overallTemperature] < rank[cloudBrief.overallTemperature]
+      ? [shieldBrief, cloudBrief]
+      : [cloudBrief, shieldBrief];
+  const dedupeTop3 = (a: readonly string[], b: readonly string[]) =>
+    [...new Set([...a, ...b])].slice(0, 3);
+  const measuredDelta = cloudBrief.measuredDelta ?? shieldBrief.measuredDelta;
+
+  return {
+    scope: 'unified',
+    beforeScore,
+    projectedAfterScore,
+    projectedGain,
+    ...(measuredDelta ? { measuredDelta } : {}),
+    overallTemperature: stricterTemp,
+    temperatureLabelJa: labels.ja,
+    temperatureLabelEn: labels.en,
+    bottomLineJa: bottomLine.ja,
+    bottomLineEn: bottomLine.en,
+    prosSummaryJa: dedupeTop3(primaryFirst[0]!.prosSummaryJa, primaryFirst[1]!.prosSummaryJa),
+    prosSummaryEn: dedupeTop3(primaryFirst[0]!.prosSummaryEn, primaryFirst[1]!.prosSummaryEn),
+    consSummaryJa: dedupeTop3(primaryFirst[0]!.consSummaryJa, primaryFirst[1]!.consSummaryJa),
+    consSummaryEn: dedupeTop3(primaryFirst[0]!.consSummaryEn, primaryFirst[1]!.consSummaryEn),
     counts,
   };
 }
@@ -634,6 +772,13 @@ export function computeUpdateHygieneScore(input: {
   return clampScore(100 - vulnPenalty - tier1Penalty - tier2Penalty - unpinnedPenalty - junkPenalty);
 }
 
+export type OsvVerificationStatus =
+  | 'offline-skipped'
+  | 'no-lockfile-packages'
+  | 'ok'
+  | 'unavailable'
+  | 'parse-error';
+
 export function buildUpdateDecisionBrief(input: {
   osvVulnerableCount: number;
   tier1Count: number;
@@ -641,16 +786,23 @@ export function buildUpdateDecisionBrief(input: {
   unpinnedActionsCount: number;
   safeJunkCount: number;
   reclaimableCachesCount: number;
+  osvStatus?: OsvVerificationStatus;
+  scannedPackages?: number;
   baseline?: { score: number; findingsCount: number };
 }): { hygieneScore: number; decisionBrief: DecisionBrief } {
   const hygieneScore = computeUpdateHygieneScore(input);
-  const projectedAfterScore = computeUpdateHygieneScore({
-    osvVulnerableCount: 0,
-    tier1Count: 0,
-    tier2Count: 0,
-    unpinnedActionsCount: 0,
-    safeJunkCount: 0,
-  });
+  // Keep optional-keep items (Tier 2 Major upgrades & Tier A temp junk) unchanged in projection
+  // so LONGINUS never promises score gains for edits it advises against forcing.
+  const projectedAfterScore = Math.max(
+    hygieneScore,
+    computeUpdateHygieneScore({
+      osvVulnerableCount: 0,
+      tier1Count: 0,
+      tier2Count: input.tier2Count,
+      unpinnedActionsCount: 0,
+      safeJunkCount: input.safeJunkCount,
+    }),
+  );
   const projectedGain = Math.max(0, projectedAfterScore - hygieneScore);
 
   const counts = {
@@ -658,7 +810,14 @@ export function buildUpdateDecisionBrief(input: {
     recommended: input.tier1Count + input.unpinnedActionsCount,
     optionalKeep: input.tier2Count + input.safeJunkCount + input.reclaimableCachesCount,
   };
-  const temp = overallTempFromCounts(counts);
+  const osvUnverified =
+    (input.scannedPackages ?? 0) > 0 &&
+    input.osvStatus !== undefined &&
+    input.osvStatus !== 'ok' &&
+    input.osvStatus !== 'no-lockfile-packages';
+  const baseTemp = overallTempFromCounts(counts);
+  const temp: RemediationTemperature =
+    baseTemp === 'optional-keep' && osvUnverified ? 'unevaluated' : baseTemp;
   const labels = TEMPERATURE_LABELS[temp];
 
   const prosJa: string[] = [];
@@ -684,6 +843,12 @@ export function buildUpdateDecisionBrief(input: {
     consJa.push('破壊的変更・移行工数が大きいため、今すぐ困っていなければ見送っても問題ない。');
     consEn.push('Breaking changes require migration effort; deferring is fine if current version is supported.');
   }
+  if (osvUnverified && prosJa.length === 0) {
+    prosJa.push('`update --live` を実行すれば、ロックファイル内の全固定パッケージを OSV.dev 最新CVEと即時照合できる。');
+    prosEn.push('Running `update --live` verifies all locked package versions against live OSV.dev CVE advisories.');
+    consJa.push('オフラインモードではOSV照合を行わないため、現時点で「脆弱性ゼロ」とは断定できない。');
+    consEn.push('Offline mode skips OSV queries, so zero-CVE safety cannot be certified yet.');
+  }
   if (prosJa.length === 0) {
     prosJa.push('既知脆弱性も必須更新もゼロ。現行のロックファイル・CI再現性をそのまま維持できる。');
     prosEn.push('Zero known CVEs or urgent updates; keep the current lockfile and CI reproducibility intact.');
@@ -691,21 +856,29 @@ export function buildUpdateDecisionBrief(input: {
     consEn.push('Forcing unnecessary Major bumps risks build instability and regressions.');
   }
 
+  const osvWarnJa = osvUnverified ? '（※OSV未照合のため `update --live` 併用推奨）' : '';
+  const osvWarnEn = osvUnverified ? ' (⚠️ OSV unverified; re-run with `update --live`)' : '';
+
   const bottomLine =
-    temp === 'must-fix'
+    temp === 'unevaluated'
       ? {
-          ja: `現在 ${hygieneScore}/100 点 → 改修後 ${projectedAfterScore}/100 点（+${projectedGain}点見込み）。OSV脆弱性 ${input.osvVulnerableCount} 件を最優先で解消してください。`,
-          en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts). Remediate ${input.osvVulnerableCount} OSV CVE(s) first.`,
+          ja: `現在 ${hygieneScore}/100 点（暫定・OSV未照合: 走査対象 ${input.scannedPackages} パッケージ）。オフライン実行のため既知CVE有無は未確認です。安全と断定せず \`update --live\` でOSV照合を実行してください。`,
+          en: `Provisional ${hygieneScore}/100 (OSV unverified across ${input.scannedPackages} locked package(s)). Offline mode skips live CVE checks—run \`update --live\` before concluding no updates are needed.`,
         }
-      : temp === 'recommended'
+      : temp === 'must-fix'
         ? {
-            ja: `現在 ${hygieneScore}/100 点 → 改修後 ${projectedAfterScore}/100 点（+${projectedGain}点見込み）。緊急CVEはゼロ。Tier 1・SHA固定（${input.tier1Count + input.unpinnedActionsCount} 件）を余裕のある時に進めるのが最適です。`,
-            en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts). Zero urgent CVEs; apply Tier 1 / SHA pins (${input.tier1Count + input.unpinnedActionsCount}) when convenient.`,
+            ja: `現在 ${hygieneScore}/100 点 → 推奨改修後 ${projectedAfterScore}/100 点（+${projectedGain}点見込み）。OSV脆弱性 ${input.osvVulnerableCount} 件を最優先で解消してください。${osvWarnJa}`,
+            en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts). Remediate ${input.osvVulnerableCount} OSV CVE(s) first.${osvWarnEn}`,
           }
-        : {
-            ja: `現在 ${hygieneScore}/100 点 → 改修後 ${projectedAfterScore}/100 点（+${projectedGain}点見込み）。無理して改修する必要はなく、現状維持で十分健全です。`,
-            en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts). No forced upgrades needed—current state is healthy.`,
-          };
+        : temp === 'recommended'
+          ? {
+              ja: `現在 ${hygieneScore}/100 点 → 推奨改修後 ${projectedAfterScore}/100 点（+${projectedGain}点見込み）。緊急CVEはゼロ。Tier 1・SHA固定（${input.tier1Count + input.unpinnedActionsCount} 件）を余裕のある時に進めるのが最適です。${osvWarnJa}`,
+              en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts). Zero urgent CVEs; apply Tier 1 / SHA pins (${input.tier1Count + input.unpinnedActionsCount}) when convenient.${osvWarnEn}`,
+            }
+          : {
+              ja: `現在 ${hygieneScore}/100 点 → 推奨改修後 ${projectedAfterScore}/100 点（+${projectedGain}点・任意項目 ${counts.optionalKeep} 件のみ）。無理して改修する必要はなく、現状維持で十分健全です。`,
+              en: `Now ${hygieneScore}/100 → projected ${projectedAfterScore}/100 (+${projectedGain} pts, ${counts.optionalKeep} optional item(s) only). No forced upgrades needed—current state is healthy.`,
+            };
 
   const currentFindingsCount =
     input.osvVulnerableCount + input.tier1Count + input.tier2Count + input.unpinnedActionsCount;
@@ -742,11 +915,122 @@ export function buildUpdateDecisionBrief(input: {
   };
 }
 
+export interface ParsedScopedBaseline {
+  scope: BaselineScope;
+  score: number;
+  findingsCount: number;
+}
+
 /**
- * Parses a previously saved JSON report from:
- * - `longinus --audit --format json` (`overallDefenseScore`, `findings`)
- * - `atlas-sovereign audit --format json` (`decisionBrief.beforeScore` or `findings`)
- * - `atlas-sovereign update --format json` (`hygieneScore`, `osvAudit`, `optimalActions`, `githubActions`)
+ * Strictly validates and parses a `--baseline` JSON report, rejecting malformed schemas,
+ * unscoped/incomplete baselines, and cross-scope mixing (e.g. Shield JSON passed to `update` or Cloud `audit`).
+ */
+export function parseScopedBaseline(
+  raw: unknown,
+  options: {
+    expectedScopes: readonly BaselineScope[];
+    computeCloudScoreFn?: (g: GraphResult) => { overallScore: number; incomplete: boolean; unscoped: boolean };
+  },
+): ParsedScopedBaseline {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Invalid --baseline JSON: expected a LONGINUS audit or update JSON object.');
+  }
+  const obj = raw as Record<string, unknown>;
+
+  let detected: ParsedScopedBaseline | undefined;
+
+  if (
+    typeof obj['overallDefenseScore'] === 'number' &&
+    Number.isFinite(obj['overallDefenseScore']) &&
+    Array.isArray(obj['stackSummaries'])
+  ) {
+    const db = obj['decisionBrief'] as Record<string, unknown> | undefined;
+    if (db && db['beforeScore'] === null) {
+      throw new Error('Invalid --baseline JSON: Shield baseline was UNSCOPED (0 evaluated files).');
+    }
+    const findingsCount = Array.isArray(obj['findings']) ? obj['findings'].length : 0;
+    detected = {
+      scope: 'shield',
+      score: clampScore(obj['overallDefenseScore']),
+      findingsCount,
+    };
+  } else if (
+    typeof obj['osvAudit'] === 'object' &&
+    obj['osvAudit'] !== null &&
+    Array.isArray(obj['optimalActions']) &&
+    typeof obj['cleanup'] === 'object' &&
+    obj['cleanup'] !== null
+  ) {
+    const osv = obj['osvAudit'] as Record<string, unknown>;
+    const gh = obj['githubActions'] as Record<string, unknown> | undefined;
+    const cleanup = obj['cleanup'] as Record<string, unknown>;
+    const vulnCount = typeof osv['vulnerablePackageCount'] === 'number' ? osv['vulnerablePackageCount'] : 0;
+    const actions = obj['optimalActions'] as Array<Record<string, unknown>>;
+    const tier1Count = actions.filter((a) => a?.['tier'] === 'tier1-safe').length;
+    const tier2Count = actions.filter((a) => a?.['tier'] === 'tier2-major').length;
+    const unpinnedCount = Array.isArray(gh?.['unpinnedReferences']) ? gh['unpinnedReferences'].length : 0;
+    const safeJunkCount = Array.isArray(cleanup['safeAutoDelete']) ? cleanup['safeAutoDelete'].length : 0;
+    const score =
+      typeof obj['hygieneScore'] === 'number' && Number.isFinite(obj['hygieneScore'])
+        ? clampScore(obj['hygieneScore'])
+        : computeUpdateHygieneScore({
+            osvVulnerableCount: vulnCount,
+            tier1Count,
+            tier2Count,
+            unpinnedActionsCount: unpinnedCount,
+            safeJunkCount,
+          });
+    detected = {
+      scope: 'update',
+      score,
+      findingsCount: vulnCount + actions.length + unpinnedCount,
+    };
+  } else if (
+    Array.isArray(obj['nodes']) &&
+    Array.isArray(obj['edges']) &&
+    Array.isArray(obj['findings']) &&
+    Array.isArray(obj['paths'])
+  ) {
+    const findings = obj['findings'] as Array<Record<string, unknown>>;
+    if (findings.some((f) => String(f?.['ruleId'] ?? '').startsWith('scan/'))) {
+      throw new Error('Invalid --baseline JSON: Cloud baseline scan was INCOMPLETE (scan/* error).');
+    }
+    const db = obj['decisionBrief'] as Record<string, unknown> | undefined;
+    if (typeof db?.['beforeScore'] === 'number' && Number.isFinite(db['beforeScore'])) {
+      detected = {
+        scope: 'cloud',
+        score: clampScore(db['beforeScore']),
+        findingsCount: findings.length,
+      };
+    } else if (db && db['beforeScore'] === null) {
+      throw new Error('Invalid --baseline JSON: Cloud baseline was UNSCOPED (0 evaluated cloud inputs).');
+    } else if (options.computeCloudScoreFn) {
+      const m = options.computeCloudScoreFn(obj as unknown as GraphResult);
+      if (m.incomplete || m.unscoped) {
+        throw new Error('Invalid --baseline JSON: Cloud baseline was UNSCOPED or INCOMPLETE.');
+      }
+      detected = {
+        scope: 'cloud',
+        score: clampScore(m.overallScore),
+        findingsCount: findings.length,
+      };
+    }
+  }
+
+  if (!detected) {
+    throw new Error('Invalid --baseline JSON: unrecognized report schema (expected LONGINUS shield, cloud, or update JSON).');
+  }
+  if (!options.expectedScopes.includes(detected.scope)) {
+    throw new Error(
+      `Baseline scope mismatch: got '${detected.scope}' report, expected ${options.expectedScopes.map((s) => `'${s}'`).join(' or ')}.`,
+    );
+  }
+  return detected;
+}
+
+/**
+ * Unit-friendly baseline score extractor without fake fallback formulas.
+ * Returns `undefined` when `raw` does not carry an explicit valid score field.
  */
 export function parseBaselineScoreData(raw: unknown): { score: number; findingsCount: number } | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
@@ -770,15 +1054,6 @@ export function parseBaselineScoreData(raw: unknown): { score: number; findingsC
   if (typeof db?.['beforeScore'] === 'number' && Number.isFinite(db['beforeScore'])) {
     const findingsCount = Array.isArray(obj['findings']) ? obj['findings'].length : 0;
     return { score: clampScore(db['beforeScore']), findingsCount };
-  }
-
-  if (Array.isArray(obj['findings'])) {
-    const findings = obj['findings'] as Array<Record<string, unknown>>;
-    const penalty = findings.reduce((sum, f) => {
-      const sev = String(f?.['severity'] ?? '').toLowerCase();
-      return sum + (sev === 'blocker' || sev === 'critical' ? 35 : sev === 'high' ? 18 : sev === 'medium' ? 8 : sev === 'low' ? 3 : 0);
-    }, 0);
-    return { score: clampScore(100 - Math.min(100, penalty / 5)), findingsCount: findings.length };
   }
 
   return undefined;

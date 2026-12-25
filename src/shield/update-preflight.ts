@@ -1540,6 +1540,8 @@ export async function runUpdatePreflight(
     unpinnedActionsCount: githubActions.unpinnedReferences.length,
     safeJunkCount: walk.safeAutoDelete.length,
     reclaimableCachesCount: walk.reclaimableCaches.length,
+    osvStatus: osvAudit.status,
+    scannedPackages: osvAudit.scannedPackages,
   });
 
   return {
@@ -1583,11 +1585,28 @@ export function computeUpdateDelta(
   before: UpdatePreflightReport,
   after: UpdatePreflightReport,
 ): UpdateDeltaReceipt {
+  if (
+    typeof before !== 'object' ||
+    before === null ||
+    typeof before.osvAudit !== 'object' ||
+    before.osvAudit === null ||
+    typeof before.osvAudit.vulnerablePackageCount !== 'number' ||
+    !Array.isArray(before.optimalActions) ||
+    typeof before.githubActions !== 'object' ||
+    before.githubActions === null ||
+    !Array.isArray(before.githubActions.unpinnedReferences) ||
+    typeof before.cleanup !== 'object' ||
+    before.cleanup === null ||
+    !Array.isArray(before.cleanup.safeAutoDelete) ||
+    !Array.isArray(before.cleanup.reclaimableCaches)
+  ) {
+    throw new Error('Invalid update --baseline JSON: expected an UpdatePreflightReport.');
+  }
   const sumBytes = (r: UpdatePreflightReport) => r.cleanup.reclaimableCaches.reduce((acc, c) => acc + c.bytes, 0);
   const reclaimBefore = sumBytes(before);
   const reclaimAfter = sumBytes(after);
   const hygieneBefore =
-    typeof before.hygieneScore === 'number'
+    typeof before.hygieneScore === 'number' && Number.isFinite(before.hygieneScore)
       ? before.hygieneScore
       : buildUpdateDecisionBrief({
           osvVulnerableCount: before.osvAudit.vulnerablePackageCount,
@@ -1596,6 +1615,8 @@ export function computeUpdateDelta(
           unpinnedActionsCount: before.githubActions.unpinnedReferences.length,
           safeJunkCount: before.cleanup.safeAutoDelete.length,
           reclaimableCachesCount: before.cleanup.reclaimableCaches.length,
+          osvStatus: before.osvAudit.status,
+          scannedPackages: before.osvAudit.scannedPackages,
         }).hygieneScore;
   const hygieneAfter = after.hygieneScore;
   return {
@@ -1629,7 +1650,7 @@ export function checkCanonicalRepoFreshness(
 ): CanonicalFreshnessResult {
   const rootReal = fs.realpathSync(path.resolve(longinusRoot));
   const execFn = options?.deps?.execFileFn ?? defaultExecFile;
-  let localVersion = '0.12.0';
+  let localVersion = '0.12.1';
   let zeroDependenciesVerified = false;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootReal, 'package.json'), 'utf8')) as {
@@ -2037,10 +2058,11 @@ node "$LONGINUS_ROOT/bin/longinus.mjs" "$PWD" --blueprint --emit-patch --with-up
 \`\`\`
 
 ## Phase 3: Tiered Optimal Application (With Explicit Human Go Gate)
-1. **Tier 1 Safe Application**: Apply non-breaking CVE/GHSA patches within current SemVer ranges, deterministic lockfile updates, security patches, and Tier A untracked OS/editor junk removal.
-2. **Tier 2 / Tier B Confirmation**: Present all Major framework/runtime upgrades (Tier 2) and build caches (Tier B) alongside hard-protected exclusions (\`.env*\`, keys, PDFs, lockfiles) and wait for explicit human \`Go\`.
-3. **Deterministic Gate & Before -> After Receipt**: Re-run project tests, \`update --baseline <before.json>\`, and LONGINUS audit; stop and never run \`git commit\`, \`git push\`, or production deploy without explicit user \`Go\`.
-4. **Tech Stack Registry Expansion**: When adding new stack, framework, language, or package support to LONGINUS, also append an entry to \`src/shield/tech-catalog.ts\` (\`SUPPORTED_TECH_CATALOG\`) so the official icon Bento UI updates automatically.
+1. **Executive Decision Brief First**: Lead every summary with the **100-Point Before -> After Score**, **Plain-Spoken Bottom Line ("つまり何が言いたいか")**, **Pros / Cons trade-offs**, and **4-Tier Necessity Temperature** (\`🔴 must-fix\` / \`🟡 recommended\` / \`🟢 optional-keep\` / \`⚪ unevaluated\`). Do NOT force risky edits on \`🟢 optional-keep\` items.
+2. **Tier 1 Safe Application**: Apply non-breaking CVE/GHSA patches within current SemVer ranges, deterministic lockfile updates, \`🔴 must-fix\` security patches, and Tier A untracked OS/editor junk removal.
+3. **Tier 2 / Tier B Confirmation**: Present all Major framework/runtime upgrades (Tier 2) and build caches (Tier B) alongside hard-protected exclusions (\`.env*\`, keys, PDFs, lockfiles) and wait for explicit human \`Go\`.
+4. **Deterministic Gate & Before -> After Receipt**: Re-run project tests, \`update --baseline <before-update.json>\`, and \`longinus --audit --baseline <before-shield.json>\`; stop and never run \`git commit\`, \`git push\`, or production deploy without explicit user \`Go\`.
+5. **Tech Stack Registry Expansion**: When adding new stack, framework, language, or package support to LONGINUS, also append an entry to \`src/shield/tech-catalog.ts\` (\`SUPPORTED_TECH_CATALOG\`) so the official icon Bento UI updates automatically.
 `;
 
   if (client === 'gemini') {

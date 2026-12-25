@@ -100,6 +100,10 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `package.json`, `src/shield/decision-advisor.ts`, `src/shield/types.ts`, `src/shield/scanner.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/update-preflight.ts`, `src/report/formatter.ts`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/cli.ts`, `src/shield/cli.ts`, `src/shield/server.ts`, `public/styles.css`, `public/app.js`, `test/decision-advisor.test.ts`, `test/phase2.test.ts`, `test/cli.test.ts`, `test/scanner.test.ts`, `TASK_PLAN.md`, `README.md`
   - 内容: 純粋型依存リーフ `decision-advisor.ts` による10ドメインのメリット／デメリット・温度感（`must-fix` / `recommended` / `optional-keep`）・100点満点前後予測＆実測 `--baseline` デルタ・簡潔結論（`つまり何が言いたいか`）を全 CLI・Blueprint・Update・プロンプト・Web UI（Trusted Types 準拠・ゼロ `innerHTML`・ゼロ inline `style`）へ統合し、`#tech-stat-osv-val` を `10` に更新する。
   - やらないこと: 外部 npm 依存の追加、`test/phase2.test.ts` の `scan/unsafe-path` 互換破壊、無承認の `git commit` / `push` / release。
+- [x] **Task-14: 4段階温度感 (`unevaluated` 新設)・オフライン `/update` 偽安全排除＆予測点整合・Cloud×Code 統合ブリーフ・スコープ厳格 `--baseline` 検証・プロンプト行別温度感・Web UI `/update` 反映 (v0.12.1)**
+  - 対象ファイル: `package.json`, `src/shield/decision-advisor.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/update-preflight.ts`, `src/report/formatter.ts`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/cli.ts`, `src/shield/cli.ts`, `public/app.js`, `test/decision-advisor.test.ts`, `test/cli.test.ts`, `TASK_PLAN.md`, `README.md`
+  - 内容: 未評価（UNSCOPED / INCOMPLETE）・オフライン OSV 未照合時の偽 `🟢` を `⚪ unevaluated` へ分離（コード専業 repo の `longinus --audit` 誘導付き）、`/update` の `optional-keep` 予測スコア自己矛盾解消、統合 Blueprint 1章の Cloud×Code 厳格温度感マージ＆9章デルタ出力、`parseScopedBaseline` による異種/不正 `--baseline` Fail-Closed 遮断、修正プロンプト各指摘行への温度感タグ付与、Web UI `/update` パネル反映および `--help` / `/longinus` / `README.md` 整備を実施する。
+  - やらないこと: 外部 npm 依存の追加、SARIF 独自プロパティ肥大化、無承認の `git commit` / `push` / release。
 
 ---
 

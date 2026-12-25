@@ -386,21 +386,35 @@
    */
   function renderDecisionBrief(brief, isUnscoped) {
     const isJa = uiLang === 'ja';
-    if (!brief || isUnscoped || brief.beforeScore === null) {
+    if (!brief || isUnscoped || brief.beforeScore === null || brief.overallTemperature === 'unevaluated') {
       if (scoreBeforeAfterLine) {
-        scoreBeforeAfterLine.textContent = isJa ? '改修前 → 改修後: N/A (UNSCOPED)' : 'Before -> After: N/A (UNSCOPED)';
+        scoreBeforeAfterLine.textContent = isJa ? '改修前 → 改修後: N/A (未評価)' : 'Before -> After: N/A (UNSCOPED)';
       }
       if (triageTempBadge) {
         triageTempBadge.className = 'pill pill-blue';
-        triageTempBadge.textContent = isJa ? '未評価' : 'UNSCOPED';
+        triageTempBadge.textContent = brief
+          ? (isJa ? brief.temperatureLabelJa : brief.temperatureLabelEn)
+          : (isJa ? '⚪ 未評価' : '⚪ UNSCOPED');
       }
       if (bottomLineText) {
-        bottomLineText.textContent = isJa
-          ? 'つまり何が言いたいか: 評価対象ファイルがありません。対象パスを確認してください。'
-          : 'Bottom Line: No evaluable target files; verify target path.';
+        bottomLineText.textContent = brief
+          ? (isJa ? `つまり何が言いたいか: ${brief.bottomLineJa}` : `Bottom Line: ${brief.bottomLineEn}`)
+          : (isJa
+              ? 'つまり何が言いたいか: 評価対象ファイルがありません。対象パスを確認してください。'
+              : 'Bottom Line: No evaluable target files; verify target path.');
       }
-      if (prosSummaryText) prosSummaryText.textContent = isJa ? 'メリット: --' : 'Pros: --';
-      if (consSummaryText) consSummaryText.textContent = isJa ? 'デメリット: --' : 'Cons: --';
+      if (prosSummaryText) {
+        const list = brief ? (isJa ? brief.prosSummaryJa : brief.prosSummaryEn) : null;
+        prosSummaryText.textContent = list?.length
+          ? (isJa ? `メリット: ${list.join(' / ')}` : `Pros: ${list.join(' / ')}`)
+          : (isJa ? 'メリット: --' : 'Pros: --');
+      }
+      if (consSummaryText) {
+        const list = brief ? (isJa ? brief.consSummaryJa : brief.consSummaryEn) : null;
+        consSummaryText.textContent = list?.length
+          ? (isJa ? `デメリット・注意点: ${list.join(' / ')}` : `Cons / Trade-offs: ${list.join(' / ')}`)
+          : (isJa ? 'デメリット: --' : 'Cons: --');
+      }
       return;
     }
 
@@ -1318,10 +1332,28 @@
       techSummary = payload.techCatalogSummary;
     }
     renderTechCatalog();
+    const osvVerified =
+      preflight.osvAudit.status === 'ok' || preflight.osvAudit.status === 'no-lockfile-packages';
     updateOsvBadge.textContent = `OSV: ${preflight.osvAudit.status} • ${preflight.osvAudit.scannedPackages} pkgs`;
-    updateOsvBadge.className = preflight.osvAudit.vulnerablePackageCount > 0 ? 'pill pill-crimson' : 'pill pill-emerald';
+    updateOsvBadge.className =
+      preflight.osvAudit.vulnerablePackageCount > 0
+        ? 'pill pill-crimson'
+        : osvVerified
+          ? 'pill pill-emerald'
+          : 'pill pill-blue';
 
+    const updBrief = preflight.decisionBrief;
     const kpis = [
+      ...(typeof preflight.hygieneScore === 'number'
+        ? [
+            isJa
+              ? `健全度スコア: ${preflight.hygieneScore} → ${updBrief?.projectedAfterScore ?? preflight.hygieneScore} / 100`
+              : `Hygiene: ${preflight.hygieneScore} -> ${updBrief?.projectedAfterScore ?? preflight.hygieneScore} / 100`,
+          ]
+        : []),
+      ...(updBrief
+        ? [isJa ? updBrief.temperatureLabelJa : updBrief.temperatureLabelEn]
+        : []),
       isJa ? `検出スタック: ${stackKeys.length}` : `Stacks: ${stackKeys.length}`,
       isJa ? `Tier A 安全削除候補: ${preflight.cleanup.safeAutoDelete.length} 件` : `Tier A Temp Junk: ${preflight.cleanup.safeAutoDelete.length}`,
       isJa ? `Tier B キャッシュ: ${preflight.cleanup.reclaimableCaches.length} 件` : `Tier B Caches: ${preflight.cleanup.reclaimableCaches.length}`,
@@ -1338,6 +1370,18 @@
     }
     for (const m of payload.recommendedModels || []) {
       updateFrameworksList.appendChild(el('span', 'pill pill-emerald', `${m.displayName} (${m.modelId})`));
+    }
+
+    if (updBrief) {
+      updateActionsList.appendChild(
+        el(
+          'li',
+          updBrief.overallTemperature === 'must-fix' ? 'attack-path-item exposed' : 'attack-path-item',
+          isJa
+            ? `つまり何が言いたいか: ${updBrief.bottomLineJa}`
+            : `Bottom Line: ${updBrief.bottomLineEn}`,
+        ),
+      );
     }
 
     if (Array.isArray(preflight.optimalActions) && preflight.optimalActions.length > 0) {

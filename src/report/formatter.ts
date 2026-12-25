@@ -4,6 +4,7 @@ import type { CoverageGapLedger } from '../shield/coverage-ledger.ts';
 import {
   buildCloudDecisionBrief,
   classifyFindingDecision,
+  mergeCloudAndShieldDecisionBriefs,
   type DecisionBrief,
 } from '../shield/decision-advisor.ts';
 import {
@@ -1185,6 +1186,23 @@ export function formatUnifiedBlueprint(
     isJa
       ? `- **エグゼクティブ予防要約**: ${shieldReport.executiveSummary}`
       : `- **Executive Preventive Summary**: ${shieldReport.executiveSummary}`,
+    ...(shieldReport.decisionBrief
+      ? [
+          isJa
+            ? `- **4-Stack スコア推移（予測）**: ${shieldReport.decisionBrief.beforeScore === null ? 'N/A (UNSCOPED)' : `${shieldReport.decisionBrief.beforeScore}/100 → ${shieldReport.decisionBrief.projectedAfterScore ?? shieldReport.decisionBrief.beforeScore}/100 (+${shieldReport.decisionBrief.projectedGain}点見込み)`} · **温度感**: ${shieldReport.decisionBrief.temperatureLabelJa}`
+            : `- **4-Stack Score Projection**: ${shieldReport.decisionBrief.beforeScore === null ? 'N/A (UNSCOPED)' : `${shieldReport.decisionBrief.beforeScore}/100 -> ${shieldReport.decisionBrief.projectedAfterScore ?? shieldReport.decisionBrief.beforeScore}/100 (+${shieldReport.decisionBrief.projectedGain} pts)`} · **Temperature**: ${shieldReport.decisionBrief.temperatureLabelEn}`,
+          ...(shieldReport.decisionBrief.measuredDelta
+            ? [
+                isJa
+                  ? `- **4-Stack 実測ベースライン比**: ${shieldReport.decisionBrief.measuredDelta.beforeScore}/100 → ${shieldReport.decisionBrief.measuredDelta.afterScore}/100 (${shieldReport.decisionBrief.measuredDelta.delta >= 0 ? `+${shieldReport.decisionBrief.measuredDelta.delta}` : shieldReport.decisionBrief.measuredDelta.delta}点)`
+                  : `- **4-Stack Measured Baseline Delta**: ${shieldReport.decisionBrief.measuredDelta.beforeScore}/100 -> ${shieldReport.decisionBrief.measuredDelta.afterScore}/100 (${shieldReport.decisionBrief.measuredDelta.delta >= 0 ? `+${shieldReport.decisionBrief.measuredDelta.delta}` : shieldReport.decisionBrief.measuredDelta.delta} pts)`,
+              ]
+            : []),
+          isJa
+            ? `- **4-Stack つまり何が言いたいか**: ${shieldReport.decisionBrief.bottomLineJa}`
+            : `- **4-Stack Bottom Line**: ${shieldReport.decisionBrief.bottomLineEn}`,
+        ]
+      : []),
     '',
     isJa ? '### 4技術スタック別・防御姿勢スコア一覧' : '### 4-Stack Defense Posture Breakdown',
     isJa
@@ -1305,11 +1323,12 @@ export function formatBlueprint(
       graph,
       computeMetricsFn: computeConsultingMetrics,
       ...(options.baselineScore ? { baseline: options.baselineScore } : {}),
+      ...(options.coverageLedger ? { codeFilesDetected: options.coverageLedger.deepAuditedFileCount } : {}),
     });
-  const effectiveBrief =
-    unscoped && options.shieldReport?.decisionBrief
-      ? options.shieldReport.decisionBrief
-      : cloudBrief;
+  const effectiveBrief = mergeCloudAndShieldDecisionBriefs(
+    cloudBrief,
+    options.shieldReport?.decisionBrief,
+  );
   const wbs = computeConsultingWbs({
     graph,
     prover,

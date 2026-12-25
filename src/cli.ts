@@ -12,7 +12,7 @@ import { proposeRemediations } from './report/remediation.ts';
 import { toSarif } from './report/sarif.ts';
 import {
   buildCloudDecisionBrief,
-  parseBaselineScoreData,
+  parseScopedBaseline,
 } from './shield/decision-advisor.ts';
 import { executeDefensiveAudit } from './shield/geminiAnalyzer.ts';
 import {
@@ -47,7 +47,7 @@ Usage:
   atlas-sovereign audit <dir> [--format table|json|sarif|blueprint]
       [--lang en|ja] [--audience enterprise|municipal|sme]
       [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
-      [--prove] [--prover-mode gemini|dual]
+      [--baseline <file>] [--prove] [--prover-mode gemini|dual]
   atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
   atlas-sovereign skill [--client agy|claude|gemini|cursor|all] [--install] [--format text|json]
   atlas-sovereign self-check [--format table|json]
@@ -93,7 +93,7 @@ const helpJa = `Atlas Sovereign ${version}
   atlas-sovereign audit <dir> [--format table|json|sarif|blueprint]
       [--lang en|ja] [--audience enterprise|municipal|sme]
       [--fail-on blocker|high|medium] [--emit-patch] [--with-update]
-      [--prove] [--prover-mode gemini|dual]
+      [--baseline <file>] [--prove] [--prover-mode gemini|dual]
   atlas-sovereign update <dir> [--live] [--format table|json] [--lang en|ja] [--baseline <file>]
   atlas-sovereign skill [--client agy|claude|gemini|cursor|all] [--install] [--format text|json]
   atlas-sovereign self-check [--format table|json]
@@ -253,8 +253,9 @@ export async function main(args: string[]): Promise<number> {
     const report = await runUpdatePreflight(resolve(positionals[0]), { live: values.live });
     let delta: ReturnType<typeof computeUpdateDelta> | undefined;
     if (values.baseline) {
-      const baselineParsed = JSON.parse(readFileSync(resolve(values.baseline), 'utf8')) as UpdatePreflightReport;
-      delta = computeUpdateDelta(baselineParsed, report);
+      const baselineRaw = JSON.parse(readFileSync(resolve(values.baseline), 'utf8')) as unknown;
+      parseScopedBaseline(baselineRaw, { expectedScopes: ['update'] });
+      delta = computeUpdateDelta(baselineRaw as UpdatePreflightReport, report);
     }
     const output =
       values.format === 'json'
@@ -306,25 +307,30 @@ export async function main(args: string[]): Promise<number> {
   if (!['gemini', 'dual'].includes(values['prover-mode']!)) throw new Error('--prover-mode must be gemini or dual.');
   const audience = values.audience as ConsultingAudience;
   const directory = resolve(positionals[0]);
-  const baselineScore = values.baseline
-    ? parseBaselineScoreData(JSON.parse(readFileSync(resolve(values.baseline), 'utf8')))
-    : undefined;
-  const graph = scanDirectory(directory);
-  const incomplete = graph.findings.some(finding => finding.ruleId.startsWith('scan/'));
-  const cloudDecisionBrief = !incomplete
-    ? buildCloudDecisionBrief({
-        graph,
-        computeMetricsFn: (g) => {
-          const s = summarizeGraphForConsulting(g);
-          return {
-            overallScore: s.cloudMaturityScore ?? 0,
-            incomplete: s.cloudScanStatus === 'INCOMPLETE',
-            unscoped: s.cloudScanStatus === 'UNSCOPED',
-          };
-        },
-        ...(baselineScore ? { baseline: baselineScore } : {}),
+  const computeCloudScoreFn = (g: ReturnType<typeof scanDirectory>) => {
+    const s = summarizeGraphForConsulting(g);
+    return {
+      overallScore: s.cloudMaturityScore ?? 0,
+      incomplete: s.cloudScanStatus === 'INCOMPLETE',
+      unscoped: s.cloudScanStatus === 'UNSCOPED',
+    };
+  };
+  const parsedBaseline = values.baseline
+    ? parseScopedBaseline(JSON.parse(readFileSync(resolve(values.baseline), 'utf8')), {
+        expectedScopes: values.format === 'blueprint' ? ['cloud', 'shield'] : ['cloud'],
+        computeCloudScoreFn,
       })
     : undefined;
+  const cloudBaselineScore =
+    parsedBaseline?.scope === 'cloud'
+      ? { score: parsedBaseline.score, findingsCount: parsedBaseline.findingsCount }
+      : undefined;
+  const shieldBaselineScore =
+    parsedBaseline?.scope === 'shield'
+      ? { score: parsedBaseline.score, findingsCount: parsedBaseline.findingsCount }
+      : undefined;
+  const graph = scanDirectory(directory);
+  const incomplete = graph.findings.some(finding => finding.ruleId.startsWith('scan/'));
   // A provider cannot turn an incomplete local scan into a successful gate.
   const prover = values.prove && !incomplete ? await runProver(graph, { mode: values['prover-mode'] as ProverMode }) : undefined;
   const remediations = values['emit-patch'] ? proposeRemediations(graph.findings, directory) : [];
@@ -337,7 +343,7 @@ export async function main(args: string[]): Promise<number> {
         targetPath: realDir,
         mode: 'deterministic',
         ...(selfRoot && realDir === selfRoot ? { excludeRelativePrefixes: ['test'] } : {}),
-        ...(baselineScore ? { baselineScore } : {}),
+        ...(shieldBaselineScore ? { baselineScore: shieldBaselineScore } : {}),
       });
     } catch {
       shieldReport = undefined;
@@ -363,8 +369,16 @@ export async function main(args: string[]): Promise<number> {
       coverageLedger = undefined;
     }
   }
+  const cloudDecisionBrief = !incomplete
+    ? buildCloudDecisionBrief({
+        graph,
+        computeMetricsFn: computeCloudScoreFn,
+        ...(cloudBaselineScore ? { baseline: cloudBaselineScore } : {}),
+        ...(coverageLedger ? { codeFilesDetected: coverageLedger.deepAuditedFileCount } : {}),
+      })
+    : undefined;
   const report = values.format === 'table' ? formatTable(graph, prover, remediations, lang, coverageLedger, cloudDecisionBrief)
-    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport, coverageLedger, ...(cloudDecisionBrief ? { decisionBrief: cloudDecisionBrief } : {}), ...(baselineScore ? { baselineScore } : {}) })
+    : values.format === 'blueprint' ? formatBlueprint(graph, prover, remediations, lang, audience, { shieldReport, updateReport, coverageLedger, ...(cloudDecisionBrief ? { decisionBrief: cloudDecisionBrief } : {}), ...(cloudBaselineScore ? { baselineScore: cloudBaselineScore } : {}) })
     : JSON.stringify(JSON.parse(redactSecrets(JSON.stringify(values.format === 'sarif' ? toSarif(graph, version, prover, remediations, coverageLedger)
       : { ...graph, ...(prover ? { prover } : {}), ...(values['emit-patch'] ? { remediations } : {}), ...(coverageLedger ? { coverageLedger } : {}), ...(cloudDecisionBrief ? { decisionBrief: cloudDecisionBrief } : {}), ...(updateReport ? { updateReport } : {}) }))), null, 2) + '\n';
   process.stdout.write(values.format === 'table' || values.format === 'blueprint' ? redactSecrets(report) : report);

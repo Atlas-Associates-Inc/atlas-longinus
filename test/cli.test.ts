@@ -1325,7 +1325,7 @@ test('v0.11.1 persistent /longinus installer, /tmp promotion, symlink rejection,
       { cwd: fakeHomeInstall, encoding: 'utf8', env: instEnv },
     );
     assert.equal(persistedVer.status, 0, persistedVer.stderr);
-    assert.equal(persistedVer.stdout, '0.12.0\n');
+    assert.equal(persistedVer.stdout, '0.12.1\n');
 
     const persistedAudit = spawnSync(
       process.execPath,
@@ -1511,6 +1511,143 @@ test('v0.12.0 100-point Before->After score, bottom-line takeaway, pros/cons, te
     assert.match(serverTs, /id="decision-brief-box"/);
     assert.match(serverTs, /id="th-triage"/);
     assert.equal(/<[^>]*\sstyle="/i.test(serverTs.slice(serverTs.indexOf('<!doctype html'), serverTs.indexOf('</html>'))), false, 'HTML template must have zero inline style attributes');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('v0.12.1 eliminates false-green on unscoped/offline scans, unifies Cloud+Code blueprint briefs, tags prompt lines, and enforces scoped --baseline', () => {
+  const work = mkdtempSync(join(tmpdir(), 'atlas-v0121-hardening-'));
+  const codeOnlyVulnDir = join(work, 'code-only-vuln');
+  const offlineDepDir = join(work, 'offline-dep');
+  const mixedCloudCleanCodeVulnDir = join(work, 'mixed-cloud-code');
+  const badJsonPath = join(work, 'bad.json');
+  const shieldBaselinePath = join(work, 'shield-baseline.json');
+  try {
+    mkdirSync(codeOnlyVulnDir, { recursive: true });
+    mkdirSync(offlineDepDir, { recursive: true });
+    mkdirSync(mixedCloudCleanCodeVulnDir, { recursive: true });
+
+    writeFileSync(
+      join(codeOnlyVulnDir, 'xss.ts'),
+      'export function mount(el: HTMLElement, raw: string) { el.innerHTML = raw; }\n',
+      'utf8',
+    );
+    writeFileSync(badJsonPath, '{"foo":1}\n', 'utf8');
+
+    // #1: Code-only vulnerable repo on atlas-sovereign audit MUST NOT claim 🟢 or "無理に改修不要"
+    const codeOnlyCloudTable = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', codeOnlyVulnDir, '--format', 'table', '--lang', 'ja'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(codeOnlyCloudTable.status, 0, codeOnlyCloudTable.stderr);
+    assert.match(codeOnlyCloudTable.stdout, /⚪ 未評価・未照合/);
+    assert.match(codeOnlyCloudTable.stdout, /longinus --audit/);
+    assert.equal(/🟢/.test(codeOnlyCloudTable.stdout), false, 'UNSCOPED cloud scan must never emit green');
+    assert.equal(/無理に改修する必要はありません/.test(codeOnlyCloudTable.stdout), false);
+
+    // #2: Offline update on lockfile with packages MUST emit unevaluated (⚪) instead of false-green "十分健全"
+    writeFileSync(
+      join(offlineDepDir, 'package.json'),
+      JSON.stringify({ name: 'dep-demo', version: '1.0.0', dependencies: { lodash: '4.17.15' } }),
+      'utf8',
+    );
+    writeFileSync(
+      join(offlineDepDir, 'package-lock.json'),
+      JSON.stringify({
+        name: 'dep-demo',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'dep-demo', version: '1.0.0', dependencies: { lodash: '4.17.15' } },
+          'node_modules/lodash': { version: '4.17.15' },
+        },
+      }),
+      'utf8',
+    );
+    const offlineUpd = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', offlineDepDir, '--format', 'json'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(offlineUpd.status, 0, offlineUpd.stderr);
+    const offlineUpdJson = JSON.parse(offlineUpd.stdout);
+    assert.equal(offlineUpdJson.osvAudit.status, 'offline-skipped');
+    assert.equal(offlineUpdJson.decisionBrief.overallTemperature, 'unevaluated');
+    assert.match(offlineUpdJson.decisionBrief.bottomLineJa, /update --live/);
+    assert.equal(/十分健全/.test(offlineUpdJson.decisionBrief.bottomLineJa), false);
+
+    // #3 & #4: Mixed repo with clean Cloud IaC (100/100 from hardened fixture) + vulnerable TS code -> Unified Blueprint Section 1 is 🔴 must-fix & Section 9 shows baseline delta & prompt tags lines
+    cpSync(hardened, mixedCloudCleanCodeVulnDir, { recursive: true });
+    writeFileSync(
+      join(mixedCloudCleanCodeVulnDir, 'app.ts'),
+      'export function danger(el: HTMLElement, s: string) { el.innerHTML = s; }\n',
+      'utf8',
+    );
+    const shieldBefore = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), '--audit', mixedCloudCleanCodeVulnDir, '--deterministic'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(shieldBefore.status, 0, shieldBefore.stderr);
+    const shieldBeforeParsed = JSON.parse(shieldBefore.stdout);
+    assert.match(shieldBeforeParsed.remediationPrompt, /\[HIGH · 🔴 即時改修必須\] app\.ts:1 \(LNG-TS-001\)/);
+    writeFileSync(shieldBaselinePath, shieldBefore.stdout, 'utf8');
+
+    const unifiedBp = spawnSync(
+      process.execPath,
+      [
+        join(root, 'bin/longinus.mjs'),
+        mixedCloudCleanCodeVulnDir,
+        '--blueprint',
+        '--lang',
+        'ja',
+        '--baseline',
+        shieldBaselinePath,
+      ],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(unifiedBp.status, 0, unifiedBp.stderr);
+    const sec1 = unifiedBp.stdout.slice(0, unifiedBp.stdout.indexOf('## 2.'));
+    assert.match(sec1, /🔴 即時改修必須/, 'Section 1 must reflect Code Shield must-fix even when Cloud layer is 100/100');
+    assert.match(sec1, /クラウド層 100→100\/100・コード層/);
+    assert.match(unifiedBp.stdout, /\*\*4-Stack 実測ベースライン比\*\*:/, 'Section 9 must render Shield measured baseline delta');
+
+    // #5: Invalid / cross-scope --baseline fails closed cleanly without uncaught TypeError
+    const badLng = spawnSync(
+      process.execPath,
+      [join(root, 'bin/longinus.mjs'), '--audit', codeOnlyVulnDir, '--deterministic', '--baseline', badJsonPath],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(badLng.status, 1);
+    assert.match(badLng.stderr, /Invalid --baseline JSON/);
+
+    const crossScopeCloud = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'audit', mixedCloudCleanCodeVulnDir, '--format', 'json', '--baseline', shieldBaselinePath],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(crossScopeCloud.status, 2);
+    assert.match(crossScopeCloud.stderr, /Baseline scope mismatch/);
+
+    const crossScopeUpdate = spawnSync(
+      process.execPath,
+      [join(root, 'bin/atlas-sovereign.mjs'), 'update', offlineDepDir, '--format', 'json', '--baseline', shieldBaselinePath],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(crossScopeUpdate.status, 2);
+    assert.match(crossScopeUpdate.stderr, /Baseline scope mismatch/);
+    assert.equal(/reclaimableCaches/.test(crossScopeUpdate.stderr), false);
+
+    // #6: --help & /longinus skill document --baseline and decision brief
+    const asHelp = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), '--help'], { encoding: 'utf8' });
+    assert.match(asHelp.stdout, /\[--baseline <file>\] \[--prove\]/);
+    const lngHelp = spawnSync(process.execPath, [join(root, 'bin/longinus.mjs'), '--help'], { encoding: 'utf8' });
+    assert.match(lngHelp.stdout, /--audit <dir> \[--deterministic\] \[--baseline <file>\]/);
+    const skillText = spawnSync(process.execPath, [join(root, 'bin/atlas-sovereign.mjs'), 'skill', '--client', 'agy'], { encoding: 'utf8' });
+    assert.match(skillText.stdout, /つまり何が言いたいか/);
+    assert.match(skillText.stdout, /optional-keep/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

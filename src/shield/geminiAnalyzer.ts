@@ -939,7 +939,15 @@ export function buildRemediationPrompt(params: {
       'CI・firebase.json・デプロイ定義から未参照の孤立ディレクトリが検出されました。パッチ修正ではなく「未使用ディレクトリの削除可否確認」を最優先で実施してください：',
     );
     for (const f of orphanFindings.slice(0, 15)) {
-      lines.push(`- [${f.severity.toUpperCase()}] ${f.filePath}:${f.line} (${f.ruleId}) — 未使用資産として削除可否を確認`);
+      const t =
+        f.triage ??
+        classifyFindingDecision({
+          ruleId: f.ruleId,
+          severity: f.severity,
+          title: f.title,
+          orphanAsset: true,
+        });
+      lines.push(`- [${f.severity.toUpperCase()} · ${t.temperatureLabelJa}] ${f.filePath}:${f.line} (${f.ruleId}) — 未使用資産として削除可否を確認`);
     }
   }
 
@@ -953,7 +961,15 @@ export function buildRemediationPrompt(params: {
     lines.push('重大な稼働コード指摘はありません。CI ゲート継続監視を維持してください。');
   } else {
     for (const f of activeFindings.slice(0, 25)) {
-      lines.push(`- [${f.severity.toUpperCase()}] ${f.filePath}:${f.line} (${f.ruleId}) — ${f.title}`);
+      const t =
+        f.triage ??
+        classifyFindingDecision({
+          ruleId: f.ruleId,
+          severity: f.severity,
+          title: f.title,
+        });
+      const guardSuffix = t.temperature === 'optional-keep' ? '（※軽微：無理なコード変更禁止・現状維持推奨）' : '';
+      lines.push(`- [${f.severity.toUpperCase()} · ${t.temperatureLabelJa}] ${f.filePath}:${f.line} (${f.ruleId}) — ${f.title}${guardSuffix}`);
     }
   }
 

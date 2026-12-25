@@ -2,10 +2,10 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanDirectory } from '../graph/attack-graph.ts';
-import { formatBlueprint, formatUnifiedBlueprint } from '../report/formatter.ts';
+import { formatBlueprint, formatUnifiedBlueprint, summarizeGraphForConsulting } from '../report/formatter.ts';
 import { proposeRemediations } from '../report/remediation.ts';
 import { SUPPORTED_LANGUAGES, type ConsultingAudience, type ReportLanguage } from '../types.ts';
-import { parseBaselineScoreData } from './decision-advisor.ts';
+import { parseScopedBaseline } from './decision-advisor.ts';
 import { executeDefensiveAudit, executeDefensiveAuditWithGraph, scanPortfolioDirectory } from './geminiAnalyzer.ts';
 import { redactSecrets } from './redactor.ts';
 import {
@@ -342,8 +342,8 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
         '',
         'Usage:',
         '  longinus [ui | server]                         Launch 127.0.0.1:4310 local Web UI',
-        '  longinus <dir> --blueprint [--emit-patch] [--with-update] [--lang <20-locales>] [--audience enterprise|municipal|sme]',
-        '  longinus --audit <dir> [--deterministic] [--fail-on critical|high|medium|low]',
+        '  longinus <dir> --blueprint [--emit-patch] [--with-update] [--baseline <file>] [--lang <20-locales>] [--audience enterprise|municipal|sme]',
+        '  longinus --audit <dir> [--deterministic] [--baseline <file>] [--fail-on critical|high|medium|low]',
         '  longinus --sarif <dir> | --emit-prompt <dir> | --portfolio [rootDir]',
         '  longinus --help',
       ];
@@ -368,15 +368,33 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
       const targetPath = parsed.targetPath ?? process.cwd();
       const canonicalTarget = tryCanonicalizePath(targetPath);
       const excludeRelativePrefixes = canonicalTarget === PROJECT_ROOT ? ['test'] : undefined;
-      const baselineScore = parsed.baselinePath
-        ? parseBaselineScoreData(JSON.parse(fsSync.readFileSync(path.resolve(parsed.baselinePath), 'utf8')))
+      const parsedBaseline = parsed.baselinePath
+        ? parseScopedBaseline(JSON.parse(fsSync.readFileSync(path.resolve(parsed.baselinePath), 'utf8')), {
+            expectedScopes: parsed.emitBlueprint ? ['shield', 'cloud'] : ['shield'],
+            computeCloudScoreFn: (g) => {
+              const s = summarizeGraphForConsulting(g);
+              return {
+                overallScore: s.cloudMaturityScore ?? 0,
+                incomplete: s.cloudScanStatus === 'INCOMPLETE',
+                unscoped: s.cloudScanStatus === 'UNSCOPED',
+              };
+            },
+          })
         : undefined;
+      const shieldBaselineScore =
+        parsedBaseline?.scope === 'shield'
+          ? { score: parsedBaseline.score, findingsCount: parsedBaseline.findingsCount }
+          : undefined;
+      const cloudBaselineScore =
+        parsedBaseline?.scope === 'cloud'
+          ? { score: parsedBaseline.score, findingsCount: parsedBaseline.findingsCount }
+          : undefined;
       const { report, cloudGraph } = await executeDefensiveAuditWithGraph({
         targetPath: canonicalTarget,
         mode: parsed.mode,
         ...(excludeRelativePrefixes ? { excludeRelativePrefixes } : {}),
         skipConsultingSummary: parsed.emitSarif || parsed.emitPrompt,
-        ...(baselineScore ? { baselineScore } : {}),
+        ...(shieldBaselineScore ? { baselineScore: shieldBaselineScore } : {}),
       });
 
       if (parsed.emitBlueprint) {
@@ -391,6 +409,8 @@ export async function runCli(args: readonly string[], io?: CliIoHooks): Promise<
         const blueprintMarkdown = formatBlueprint(graph, undefined, remediations, parsed.lang, parsed.audience, {
           shieldReport: report,
           includeOnboardingFooter: false,
+          ...(report.coverageLedger ? { coverageLedger: report.coverageLedger } : {}),
+          ...(cloudBaselineScore ? { baselineScore: cloudBaselineScore } : {}),
           ...(updateReport ? { updateReport } : {}),
         });
         out(formatUnifiedBlueprint(blueprintMarkdown, report, parsed.lang));

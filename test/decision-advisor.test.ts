@@ -6,7 +6,9 @@ import {
   buildUpdateDecisionBrief,
   classifyFindingDecision,
   inferDecisionDomain,
+  mergeCloudAndShieldDecisionBriefs,
   parseBaselineScoreData,
+  parseScopedBaseline,
 } from '../src/shield/decision-advisor.ts';
 import type { GraphResult } from '../src/types.ts';
 import type { SecurityFinding, StackPostureSummary, StrideScoreItem } from '../src/shield/types.ts';
@@ -113,7 +115,17 @@ describe('v0.12.0 decision-advisor unit suite', () => {
       computeMetricsFn: () => ({ overallScore: 0, incomplete: false, unscoped: true }),
     });
     assert.equal(unscopedBrief.beforeScore, null);
+    assert.equal(unscopedBrief.overallTemperature, 'unevaluated');
     assert.match(unscopedBrief.bottomLineJa, /UNSCOPED/);
+    assert.equal(/無理に改修/.test(unscopedBrief.bottomLineJa), false);
+
+    const codeOnlyCloudBrief = buildCloudDecisionBrief({
+      graph: emptyGraph,
+      computeMetricsFn: () => ({ overallScore: 0, incomplete: false, unscoped: true }),
+      codeFilesDetected: 5,
+    });
+    assert.equal(codeOnlyCloudBrief.overallTemperature, 'unevaluated');
+    assert.match(codeOnlyCloudBrief.bottomLineJa, /longinus --audit/);
 
     const updateHealthy = buildUpdateDecisionBrief({
       osvVulnerableCount: 0,
@@ -122,11 +134,68 @@ describe('v0.12.0 decision-advisor unit suite', () => {
       unpinnedActionsCount: 0,
       safeJunkCount: 0,
       reclaimableCachesCount: 0,
+      osvStatus: 'ok',
+      scannedPackages: 10,
       baseline: { score: 65, findingsCount: 2 },
     });
     assert.equal(updateHealthy.hygieneScore, 97);
+    assert.equal(updateHealthy.decisionBrief.projectedAfterScore, 97);
+    assert.equal(updateHealthy.decisionBrief.projectedGain, 0);
     assert.equal(updateHealthy.decisionBrief.overallTemperature, 'optional-keep');
     assert.equal(updateHealthy.decisionBrief.measuredDelta?.delta, 32);
+
+    const updateOfflineUnverified = buildUpdateDecisionBrief({
+      osvVulnerableCount: 0,
+      tier1Count: 0,
+      tier2Count: 0,
+      unpinnedActionsCount: 0,
+      safeJunkCount: 0,
+      reclaimableCachesCount: 0,
+      osvStatus: 'offline-skipped',
+      scannedPackages: 12,
+    });
+    assert.equal(updateOfflineUnverified.decisionBrief.overallTemperature, 'unevaluated');
+    assert.match(updateOfflineUnverified.decisionBrief.bottomLineJa, /update --live/);
+
+    const cleanCloud = buildCloudDecisionBrief({
+      graph: {
+        nodes: [{ id: 'n1', kind: 'resource', label: 'bucket' }],
+        edges: [],
+        findings: [],
+        paths: [],
+        limitations: [],
+      },
+      computeMetricsFn: () => ({ overallScore: 100, incomplete: false, unscoped: false }),
+    });
+    const vulnShield = buildShieldDecisionBrief({
+      scannedFiles: 3,
+      overallDefenseScore: 68,
+      stackSummaries: sampleStacks(),
+      strideMatrix: sampleStride(),
+      findings: [
+        {
+          id: 'f-crit',
+          ruleId: 'LNG-SEC-001',
+          title: 'Leaked key',
+          stack: 'supply-chain-secrets',
+          severity: 'critical',
+          stride: 'Information Disclosure',
+          cwe: 'CWE-798',
+          owaspAsvs: 'V2',
+          filePath: 'src/key.ts',
+          line: 1,
+          snippetRedacted: '[REDACTED]',
+          rootCause: 'Hardcoded secret',
+          defensivePatch: 'Use Secret Manager',
+          verificationHint: 'Re-run audit',
+          source: 'static-rule',
+        },
+      ],
+    });
+    const merged = mergeCloudAndShieldDecisionBriefs(cleanCloud, vulnShield);
+    assert.equal(merged.scope, 'unified');
+    assert.equal(merged.overallTemperature, 'must-fix');
+    assert.match(merged.bottomLineJa, /クラウド層 100→100\/100・コード層 68→/);
 
     assert.deepEqual(parseBaselineScoreData({ overallDefenseScore: 72, findings: [1, 2] }), {
       score: 72,
@@ -145,6 +214,20 @@ describe('v0.12.0 decision-advisor unit suite', () => {
       parseBaselineScoreData({ decisionBrief: { beforeScore: 60 }, findings: [{}, {}] }),
       { score: 60, findingsCount: 2 },
     );
+    assert.equal(parseBaselineScoreData({ findings: [{ severity: 'high' }] }), undefined);
     assert.equal(parseBaselineScoreData('invalid'), undefined);
+
+    assert.throws(
+      () => parseScopedBaseline({ foo: 1 }, { expectedScopes: ['shield'] }),
+      /Invalid --baseline JSON/,
+    );
+    assert.throws(
+      () =>
+        parseScopedBaseline(
+          { overallDefenseScore: 80, stackSummaries: [], findings: [] },
+          { expectedScopes: ['update'] },
+        ),
+      /Baseline scope mismatch/,
+    );
   });
 });
