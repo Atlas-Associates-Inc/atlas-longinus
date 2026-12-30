@@ -104,6 +104,10 @@ Longinus は、ローカルリポジトリのソースコードおよびイン�
   - 対象ファイル: `package.json`, `src/shield/decision-advisor.ts`, `src/shield/types.ts`, `src/shield/geminiAnalyzer.ts`, `src/shield/update-preflight.ts`, `src/report/formatter.ts`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/cli.ts`, `src/shield/cli.ts`, `public/app.js`, `test/decision-advisor.test.ts`, `test/cli.test.ts`, `TASK_PLAN.md`, `README.md`
   - 内容: 未評価（UNSCOPED / INCOMPLETE）・オフライン OSV 未照合時の偽 `🟢` を `⚪ unevaluated` へ分離（コード専業 repo の `longinus --audit` 誘導付き）、`/update` の `optional-keep` 予測スコア自己矛盾解消、統合 Blueprint 1章の Cloud×Code 厳格温度感マージ＆9章デルタ出力、`parseScopedBaseline` による異種/不正 `--baseline` Fail-Closed 遮断、修正プロンプト各指摘行への温度感タグ付与、Web UI `/update` パネル反映および `--help` / `/longinus` / `README.md` 整備を実施する。
   - やらないこと: 外部 npm 依存の追加、SARIF 独自プロパティ肥大化、無承認の `git commit` / `push` / release。
+- [x] **Task-15: 実プロダクト検証に基づく 3 ルール（`LNG-FB-004` / `LNG-SEC-001` / `LNG-RS-001`）外科的誤検知ゼロ化＆100% True Positive 維持 (v0.12.2)**
+  - 対象ファイル: `package.json`, `src/shield/rules.ts`, `src/shield/redactor.ts`, `src/report/sarif.ts`, `src/shield/sarif.ts`, `src/shield/update-preflight.ts`, `test/scanner.test.ts`, `test/cli.test.ts`, `TASK_PLAN.md`, `README.md`
+  - 内容: Dart SPKI ピン留め時の Fail-Closed `badCertificateCallback => false` / `{ return false; }` 除外（`LNG-FB-004`）、UserInfo・機密クエリを含まない純粋 `https://` API エンドポイント URL 変数のマスク除外（`LNG-SEC-001`）、`@generated` ヘッダ付き `frb_generated.rs` / `*[._]generated.rs` の `unsafe {` SAFETY 註釈サブチェック除外（`LNG-RS-001`：コマンド注入・TLS無効化等の重大検査は維持）および TP/FP 単体回帰テストを実装する。
+  - やらないこと: True Positive 検出感度の低下、外部 npm 依存の追加、他リポジトリへの書込み。
 
 ---
 

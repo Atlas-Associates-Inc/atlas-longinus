@@ -1325,7 +1325,7 @@ test('v0.11.1 persistent /longinus installer, /tmp promotion, symlink rejection,
       { cwd: fakeHomeInstall, encoding: 'utf8', env: instEnv },
     );
     assert.equal(persistedVer.status, 0, persistedVer.stderr);
-    assert.equal(persistedVer.stdout, '0.12.1\n');
+    assert.equal(persistedVer.stdout, '0.12.2\n');
 
     const persistedAudit = spawnSync(
       process.execPath,

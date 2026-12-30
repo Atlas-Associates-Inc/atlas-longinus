@@ -1650,7 +1650,7 @@ export function checkCanonicalRepoFreshness(
 ): CanonicalFreshnessResult {
   const rootReal = fs.realpathSync(path.resolve(longinusRoot));
   const execFn = options?.deps?.execFileFn ?? defaultExecFile;
-  let localVersion = '0.12.1';
+  let localVersion = '0.12.2';
   let zeroDependenciesVerified = false;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootReal, 'package.json'), 'utf8')) as {

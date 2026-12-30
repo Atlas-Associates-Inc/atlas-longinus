@@ -588,6 +588,46 @@ function redactQuotesInRhsExpression(
   };
 }
 
+function isPureHttpsApiUrlAssignment(matchedKeyName: string, rawRhs: string): boolean {
+  const isUrlEndpointKey =
+    /(?:Url|Uri|Endpoint|UrlPath|ResourceName)$/i.test(matchedKeyName) ||
+    /_(?:URL|URI|RESOURCE_NAME)$/i.test(matchedKeyName);
+  if (!isUrlEndpointKey) return false;
+
+  const codeRhs = stripTrailingCodeComment(rawRhs).trim().replace(/[;,]$/, '').trim();
+  if (!codeRhs) return false;
+
+  let urlCandidate = '';
+  const delim = detectOpeningQuote(codeRhs, 0);
+  if (delim) {
+    const closeIdx = findClosingQuoteOnLine(codeRhs, delim.length, delim);
+    if (closeIdx === -1 || closeIdx + delim.length !== codeRhs.length) {
+      return false;
+    }
+    urlCandidate = codeRhs.slice(delim.length, closeIdx).trim();
+  } else if (/^https:\/\/[^\s'"`#;,()]+$/.test(codeRhs)) {
+    urlCandidate = codeRhs;
+  } else {
+    return false;
+  }
+
+  if (!/^https:\/\/[A-Za-z0-9${]/.test(urlCandidate)) return false;
+  if (/\s/.test(urlCandidate) || urlCandidate.includes('[REDACTED')) return false;
+  if (/:\/\/[^/\s:@]+:[^/\s@]+@/.test(urlCandidate) || /:\/\/:[^/\s@]+@/.test(urlCandidate)) {
+    return false;
+  }
+  const authority = urlCandidate.slice('https://'.length).split(/[/?#]/, 1)[0] ?? '';
+  if (!authority || authority.includes('@')) return false;
+  if (
+    /[?&](?:[A-Za-z0-9_.-]*(?:key|api_key|token|access_token|secret|password|sig|signature))=/i.test(
+      urlCandidate,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function redactGeneralCodeLine(
   inputLine: string,
   ext?: string,
@@ -650,6 +690,10 @@ function redactGeneralCodeLine(
     }
     const rhsStart = match.index + match[0].length;
     const rest = current.slice(rhsStart);
+    if (isPureHttpsApiUrlAssignment(matchedKeyName, rest)) {
+      searchPos = rhsStart + rest.length;
+      continue;
+    }
 
     // 1a. Direct or expression-embedded quoted string literals on RHS (single-line, ternary, or multiline)
     const outerDelimiter = findEnclosingQuoteBefore(current, match.index);

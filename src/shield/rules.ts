@@ -1445,10 +1445,23 @@ export const secureAction = onCall(
     evaluate: (ctx) =>
       findMatchingLines(
         ctx,
-        (line, idx, all) =>
-          /\bbadCertificateCallback\b/.test(line) ||
-          /usesCleartextTraffic\s*=\s*["']true["']/.test(line) ||
-          (/NSAllowsArbitraryLoads/.test(line) && /<true\s*\/>/.test(all[idx + 1] ?? '')),
+        (line, idx, all) => {
+          if (/\bbadCertificateCallback\b/.test(line)) {
+            const cleanWindow = all
+              .slice(idx, Math.min(all.length, idx + 3))
+              .map((l) => l.replace(/\/\/.*$/, ''))
+              .join(' ');
+            const isUnconditionalFailClosed =
+              /\bbadCertificateCallback\s*=\s*\([^()]*\)\s*(?:=>\s*false\s*[;,)\]}]|{\s*return\s+false\s*;\s*})/.test(
+                cleanWindow,
+              );
+            if (!isUnconditionalFailClosed) return true;
+          }
+          return (
+            /usesCleartextTraffic\s*=\s*["']true["']/.test(line) ||
+            (/NSAllowsArbitraryLoads/.test(line) && /<true\s*\/>/.test(all[idx + 1] ?? ''))
+          );
+        },
       ),
     rootCause:
       'badCertificateCallback や平文 HTTP 許可（usesCleartextTraffic / NSAllowsArbitraryLoads）は中間者攻撃（MITM）によるトークン傍受・応答改ざんを許します。',
@@ -2098,8 +2111,11 @@ _, _ = crypto_rand.Read(tokenBuf)`,
     cwe: 'CWE-78',
     owaspAsvs: 'V5.2.4 & V9.1.1 Rust Memory, TLS & Command Safety',
     appliesTo: (ctx) => ctx.ext === '.rs',
-    evaluate: (ctx) =>
-      findMatchingLines(ctx, (line, idx, all) => {
+    evaluate: (ctx) => {
+      const isGeneratedFfiRust =
+        (ctx.baseName === 'frb_generated.rs' || /[._]generated\.rs$/.test(ctx.baseName)) &&
+        /(?:@generated\b|automatically generated)/i.test(ctx.redactedLines.slice(0, 10).join('\n'));
+      return findMatchingLines(ctx, (line, idx, all) => {
         if (/\bsqlx::query(?:_as)?\s*\(\s*&\s*format!\s*\(/.test(line)) {
           return { severityOverride: 'critical' };
         }
@@ -2115,14 +2131,15 @@ _, _ = crypto_rand.Read(tokenBuf)`,
         if (/\bstd::mem::transmute\b/.test(line)) {
           return { severityOverride: 'medium' };
         }
-        if (/\bunsafe\s*\{/.test(line)) {
+        if (!isGeneratedFfiRust && /\bunsafe\s*\{/.test(line)) {
           const commentWindow = all.slice(Math.max(0, idx - 2), idx + 1).join('\n');
           if (!/\/\/\s*SAFETY:/i.test(commentWindow)) {
             return { severityOverride: 'medium' };
           }
         }
         return false;
-      }),
+      });
+    },
     rootCause:
       '`Command::new("sh").arg("-c")`, `danger_accept_invalid_certs(true)`, `sqlx::query(&format!(...))`, および `// SAFETY:` 不変条件のない `unsafe` ブロックは重大な侵害原因になります。',
     defensivePatch: `// 防御パッチ (Rust): 直接プロセス起動・バインドクエリ・SAFETY 不変条件明記
